@@ -14,7 +14,7 @@ export function Search({ s, commands, close, open, openNote, add }: { s: View; c
   useModal(box);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
   const actions = commands.filter((c) => has(`${c.name} ${c.words ?? ''}`));
-  const tasks = !words.length ? [] : s.tasks.filter((t) => has(`${t.title} ${t.notes} ${(t.steps ?? []).map((x) => x.text).join(' ')} ${s.settings.lists[t.list] ?? ''}`))
+  const tasks = !words.length ? [] : s.tasks.filter((t) => has(`${t.title} ${t.notes} ${t.place ?? ''} ${t.people ?? ''} ${(t.steps ?? []).map((x) => x.text).join(' ')} ${s.settings.lists[t.list] ?? ''}`))
     .sort((a, b) => +a.done - +b.done || (b.day || b.due || '0').localeCompare(a.day || a.due || '0')).slice(0, 30);
   const notes = !words.length ? [] : s.notes.filter((n) => has(`${n.title} ${n.body}`)).slice(0, 10);
   const run = (c: Command) => { close(); c.run(); };

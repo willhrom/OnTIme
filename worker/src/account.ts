@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeNote } from '../../shared/types.ts';
+import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeNote, webLink } from '../../shared/types.ts';
 import type { Notice, Settings, SessionInfo, SyncResponse, Task } from '../../shared/types.ts';
 import { addDays, anchor, localDate, localTime, validTz, weekday, zoned } from '../../shared/time.ts';
 import { digits, randomToken, same, sha256, unb64u } from './crypto.ts';
@@ -408,7 +408,7 @@ export class Account extends DurableObject<Env> {
       : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
     const clock = time ? ' at ' + new Date(`2000-01-01T${time}:00Z`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).replace(/\u202f/g, ' ') : '';
     const late = !!t.due && (t.due < today || (t.due === today && !!t.dueTime && t.dueTime < localTime(now, s.tz)));
-    return { title: t.title, notes: t.notes, late, when: (t.due ? (late ? 'was due ' : 'due ') : 'planned ') + name + clock };
+    return { title: t.title, notes: [t.place && `Where: ${t.place}`, t.people && `With: ${t.people}`, webLink(t.link), t.notes].filter(Boolean).join('\n'), late, when: (t.due ? (late ? 'was due ' : 'due ') : 'planned ') + name + clock };
   }
 
   async alarm() {

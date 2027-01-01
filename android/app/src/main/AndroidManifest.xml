@@ -43,6 +43,10 @@
 
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" />
         <activity android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity" />
+        <!-- The launcher switches this on or off at every start, and Android closes the app if it isn't listed here. -->
+        <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity" android:exported="false">
+            <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="@string/launchUrl" />
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -60,8 +64,5 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
-    <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity" android:exported="false">
-<meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="@string/launchUrl" />
-</activity>
     </application>
 </manifest>

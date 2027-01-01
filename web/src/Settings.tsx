@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { SessionInfo } from '../../shared/types.ts';
 import { API, api, deriveKey } from './auth.ts';
 import { Panel } from './Editor.tsx';
+import { paintBar } from './native.ts';
 import { Pick, TimePick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 import { autostart, checkUpdate, desktop, ios, notifyOff, notifyOn, notifyState, testNotify } from './native.ts';
@@ -24,7 +25,7 @@ export function SettingsPanel({ close }: { close: () => void }) {
   const [theme, setTheme] = useState(localStorage.getItem('ontime.theme') || '');
   const [tab, setTab] = useState<Tab>('General');
   const show = (t: Tab) => { setTab(t); setAsk(''); setPw(''); setPw2(''); setError(''); };
-  const look = (v: string) => { setTheme(v); if (v) { localStorage.setItem('ontime.theme', v); document.documentElement.dataset.theme = v; } else { localStorage.removeItem('ontime.theme'); delete document.documentElement.dataset.theme; } };
+  const look = (v: string) => { setTheme(v); if (v) { localStorage.setItem('ontime.theme', v); document.documentElement.dataset.theme = v; } else { localStorage.removeItem('ontime.theme'); delete document.documentElement.dataset.theme; } paintBar(); };
   const save = (p: Parameters<typeof editSettings>[0]) => editSettings(p);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zones: string[] = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? [zone];

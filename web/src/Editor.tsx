@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { COLORS, EMPTY_TASK } from '../../shared/types.ts';
+import { COLORS, EMPTY_TASK, webLink } from '../../shared/types.ts';
 import type { Repeat, Task, TaskPatch } from '../../shared/types.ts';
 import { dayDiff, localTime } from '../../shared/time.ts';
 import type { Draft } from './App.tsx';
@@ -7,6 +7,13 @@ import { addTask, editTask, removeTask, useStore } from './store.ts';
 import { REPEATS, remindWords, spent } from './plan.ts';
 import { DatePick, EndPick, Pick, TimePick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
+
+/** Details that only take up room once you want them. */
+const EXTRAS = [
+  { key: 'place', name: 'Location', hint: 'Address or place', max: 300, act: 'Map', url: (v: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.trim())}` },
+  { key: 'link', name: 'Link', hint: 'Video call, tickets or any web page', max: 2000, act: 'Open', url: webLink },
+  { key: 'people', name: 'People', hint: 'Who it’s with', max: 300, act: '', url: () => '' },
+] as const;
 
 const minutesLeft = (t: string) => 1440 - +t.slice(0, 2) * 60 - +t.slice(3);
 
@@ -28,7 +35,7 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
   const [t, set] = useState(original);
   const up = (p: TaskPatch) => set((x) => ({ ...x, ...p }));
   const isNew = !draft.id;
-  const [step, setStep] = useState('');
+  const [step, setStep] = useState(''), [shown, setShown] = useState<string[]>(EXTRAS.map((x) => x.key).filter((k) => original[k]));
   const addStep = () => { if (step.trim() && t.steps.length < 50) { up({ steps: [...t.steps, { text: step.trim(), done: false }] }); setStep(''); } };
   const timed = t.due ? !!t.dueTime : !!t.time;
   const dates = { today: s.today, weekStart: s.settings.weekStart }, soon = localTime(Date.now(), s.settings.tz);
@@ -37,7 +44,7 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
     e?.preventDefault();
     const title = t.title.trim();
     if (!title) return;
-    const { id: _i, ...now } = { ...t, title, steps: [...t.steps, ...(step.trim() ? [{ text: step.trim(), done: false }] : [])].filter((x) => x.text.trim()).slice(0, 50), time: t.day ? t.time : '', dueTime: t.due ? t.dueTime : '', repeat: t.day || t.due ? t.repeat : ('' as Repeat), remind: t.day || t.due ? t.remind : [] } as Task;
+    const { id: _i, ...now } = { ...t, title, place: t.place.trim(), people: t.people.trim(), link: t.link.trim(), steps: [...t.steps, ...(step.trim() ? [{ text: step.trim(), done: false }] : [])].filter((x) => x.text.trim()).slice(0, 50), time: t.day ? t.time : '', dueTime: t.due ? t.dueTime : '', repeat: t.day || t.due ? t.repeat : ('' as Repeat), remind: t.day || t.due ? t.remind : [] } as Task;
     if (isNew) addTask(now);
     else {
       const patch: Record<string, unknown> = {};
@@ -63,6 +70,14 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
           <EndPick start={t.time} mins={t.mins} disabled={!t.time} set={(mins) => up({ mins })} />
           {t.time && t.mins > 0 && <p class="hint">{spent(t.mins)}{minutesLeft(t.time) < t.mins ? ', ends the next day' : ''}</p>}
         </div>
+        <div class="extras">
+          {EXTRAS.filter((x) => shown.includes(x.key)).map((x) => { const go = t[x.key].trim() && x.url(t[x.key]); return (
+            <div class="extra" key={x.key}><Icon n={x.key} />
+              <input aria-label={x.name} placeholder={x.hint} maxLength={x.max} value={t[x.key]} autocomplete="off" inputMode={x.key === 'link' ? 'url' : 'text'} ref={(el) => { if (el && !original[x.key] && !el.dataset.met) { el.dataset.met = '1'; el.focus(); } }}
+                onInput={(e) => up({ [x.key]: e.currentTarget.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.preventDefault(); }} />
+              {go && <a class="link" href={go} target="_blank" rel="noopener noreferrer">{x.act}</a>}</div>); })}
+          {shown.length < EXTRAS.length && <div class="add-extra">{EXTRAS.filter((x) => !shown.includes(x.key)).map((x) => <button type="button" key={x.key} onClick={() => setShown([...shown, x.key])}><Icon n={x.key} />{x.name}</button>)}</div>}
+        </div>
         <div class="props">
           {!t.time && <div><span>Takes</span><Pick plain label="How long it takes" value={t.mins} options={[...new Set([0, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240, t.mins])].sort((a, b) => a - b).map((m) => ({ value: m, label: m ? spent(m) : 'Not set' }))} set={(mins) => up({ mins })} /></div>}
           <div><span>Due</span><div>{t.due && <TimePick label="Due time" value={t.dueTime} empty="Time" now="17:00" set={(dueTime) => up({ dueTime })} />}
@@ -77,7 +92,7 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
         <div class="props">
           <div><span>List</span><Pick plain label="List" value={t.list} options={s.settings.lists.slice(0, 5).map((label, value) => ({ value, label, dot: `l${value}` })).filter((o) => o.label || o.value === t.list)} set={(list) => up({ list })} /></div>
           <div><span>Color</span><Pick plain label="Color" value={t.color} options={[{ value: 0, label: 'Same as list', dot: `l${t.list % 5}` }, ...COLORS.map((label, i) => ({ value: i + 1, label, dot: `l${i}` }))]} set={(color) => up({ color })} /></div>
-          <label><span>Important</span><input type="checkbox" class="switch" checked={t.priority > 0} onChange={(e) => up({ priority: e.currentTarget.checked ? 1 : 0 })} /></label>
+          <label><span>Important <Icon n="star" /></span><input type="checkbox" class="switch" checked={t.priority > 0} onChange={(e) => up({ priority: e.currentTarget.checked ? 1 : 0 })} /></label>
           {!isNew && !t.done && <div><span>Status</span><Pick plain label="Status" value={t.doing ? 1 : 0} options={[{ value: 0, label: 'To do' }, { value: 1, label: 'Doing' }]} set={(v) => up({ doing: v === 1 })} /></div>}
         </div>
         <fieldset class="steps"><legend>Checklist</legend>

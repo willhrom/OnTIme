@@ -50,6 +50,10 @@ export interface Task {
   id: string;
   title: string;
   notes: string;
+  /** Where it is, who it is with, and a web page for it. Free text. */
+  place: string;
+  people: string;
+  link: string;
   /** The day it is planned for, YYYY-MM-DD, or '' when unscheduled. */
   day: string;
   /** Start time on that day, HH:MM, or ''. */
@@ -115,11 +119,21 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const EMPTY_TASK: Omit<Task, 'id'> = {
-  title: '', notes: '', day: '', time: '', due: '', dueTime: '',
+  title: '', notes: '', place: '', people: '', link: '', day: '', time: '', due: '', dueTime: '',
   priority: 0, list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, monthDay: 0, focus: 0, done: false, doneAt: 0, created: 0,
 };
 
 export type TaskPatch = Partial<Omit<Task, 'id' | 'focus'>>;
+
+/** A link that is safe to open: web addresses only, with or without https. Anything else gives ''. */
+export function webLink(s: string): string {
+  s = (s ?? '').trim();
+  if (!s || /\s/.test(s)) return '';
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s) ? s : `https://${s}`);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname.includes('.') ? u.href : '';
+  } catch { return ''; }
+}
 
 /** One change. `id` makes resends harmless; patch null deletes. */
 export type Op =

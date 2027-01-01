@@ -1,3 +1,4 @@
+import { webLink } from '../../shared/types.ts';
 import type { Settings, Task } from '../../shared/types.ts';
 import { addDays, localDate, nextDate, zoned } from '../../shared/time.ts';
 
@@ -27,7 +28,10 @@ export function calendar(tasks: Task[], s: Settings, now: number): string {
     out.push('BEGIN:VEVENT', `UID:${t.id}-${kind}-${day}@ontime`, `DTSTAMP:${stamp(now)}`, `SUMMARY:${text(title)}`);
     if (time) { const at = zoned(day, time, s.tz); out.push(`DTSTART:${stamp(at)}`, `DTEND:${stamp(at + (kind === 'plan' && t.mins ? t.mins : 30) * 60000)}`); }
     else out.push(`DTSTART;VALUE=DATE:${day.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(day, 1).replace(/-/g, '')}`, 'TRANSP:TRANSPARENT');
-    if (t.notes) out.push(`DESCRIPTION:${text(t.notes)}`);
+    const link = webLink(t.link), about = [t.people && `With ${t.people}`, link, t.notes].filter(Boolean).join('\n');
+    if (t.place) out.push(`LOCATION:${text(t.place)}`);
+    if (link) out.push(`URL:${link}`);
+    if (about) out.push(`DESCRIPTION:${text(about)}`);
     out.push('END:VEVENT');
   };
   for (const t of tasks) {

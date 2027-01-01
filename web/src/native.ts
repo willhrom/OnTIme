@@ -108,6 +108,8 @@ export async function checkUpdate(byHand = false) {
 }
 
 export function startNative(openTask: (id: string) => void) {
+  paintBar();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintBar);
   onNotice(async (n: Notice) => {
     if (desktop) { if (wanted()) await showNative(n.title, n.body); return; }
     if (document.visibilityState === 'visible') { if (n.taskId) say(`${n.title}: ${n.body[0].toLowerCase()}${n.body.slice(1)}`, 'Open', () => openTask(n.taskId)); else say(`${n.title}. ${n.body}`); }
@@ -129,4 +131,10 @@ export function startNative(openTask: (id: string) => void) {
   }).catch((e) => console.warn('offline support unavailable', e));
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne) say('OnTime was updated.', 'Reload', () => location.reload(), true); });
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.openTask) openTask(e.data.openTask); });
+}
+
+/** Matches the phone's status bar to the app, also when the theme is set by hand. */
+export function paintBar() {
+  const color = getComputedStyle(document.querySelector('main') ?? document.body).backgroundColor;
+  document.querySelectorAll<HTMLMetaElement>('meta[name=theme-color]').forEach((m) => { m.content = color; });
 }

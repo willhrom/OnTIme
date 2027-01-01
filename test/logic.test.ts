@@ -1,3 +1,4 @@
+import { webLink } from '../shared/types.ts';
 import { expect, test } from 'vitest';
 import crypto from 'node:crypto';
 import * as ece from 'http_ece';
@@ -64,6 +65,12 @@ test('push endpoints are limited to real push services', () => {
   expect(isPushService('https://web.push.apple.com/abc')).toBe(true);
   for (const bad of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.test/x', 'https://evilpush.apple.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x', 'nope'])
     expect(isPushService(bad), bad).toBe(false);
+});
+
+test('only web addresses can be opened from a task', () => {
+  expect(webLink('zoom.us/j/1')).toBe('https://zoom.us/j/1');
+  expect(webLink(' http://a.test/x?y=1 ')).toBe('http://a.test/x?y=1');
+  for (const bad of ['', 'room 4', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)//a.b', 'data:text/html,x', 'file:///etc/passwd', 'vbscript:x', 'java\nscript:x', 'hello']) expect(webLink(bad), bad).toBe('');
 });
 
 test('changes are validated', () => {

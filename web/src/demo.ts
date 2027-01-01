@@ -15,7 +15,7 @@ export function sample(): Task[] {
     { title: 'Dentist', day: d(2), time: '08:30', mins: 45, color: 6, list: 4, remind: [60] },
     { title: 'Call the landlord', day: d(2), list: 0 },
     { title: 'Morning run', day: today, time: '07:00', list: 4, mins: 45, repeat: 'weekly' },
-    { title: 'Review slides with Sam', day: today, time: '11:00', list: 1, mins: 90, doing: true, steps: [{ text: 'Check the numbers on slide 4', done: true }, { text: 'Cut the intro', done: false }, { text: 'Export as PDF', done: false }] },
+    { title: 'Review slides with Sam', day: today, time: '11:00', list: 1, mins: 90, place: 'Room 4, second floor', people: 'Sam', doing: true, steps: [{ text: 'Check the numbers on slide 4', done: true }, { text: 'Cut the intro', done: false }, { text: 'Export as PDF', done: false }] },
     { title: 'Send birthday card to Mum', day: today, due: addDays(today, 2), list: 0, priority: 1 },
     { title: 'Order printer ink', day: today, list: 3, mins: 15 },
     { title: 'Write the project update', color: 4, day: today, time: '14:00', list: 1, mins: 120, due: addDays(today, 1), doing: true },

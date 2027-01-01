@@ -41,16 +41,19 @@ export function TaskRow({ s, item, open, date }: { s: View; item: Item; open: (t
       {kind === 'ghost' ? <span class="tick" aria-hidden="true"><Icon n="repeat" /></span>
         : <button class="tick" role="checkbox" aria-checked={t.done} aria-label={`Done: ${t.title}`} onClick={() => setDone(t, !t.done)}><Icon n="tick" /></button>}
       <button class="what" onClick={() => open(t)}>
-        <span class="title">{t.priority > 0 && <b class="bang" aria-label="Important">!</b>}{t.title}</span>
+        <span class="title">{t.priority > 0 && <b class="bang" role="img" aria-label="Important" title="Important"><Icon n="star" /></b>}{t.title}</span>
         <span class="sub">
           {time && <span class="time">{kind === 'due' ? clock(time) : range(time, t.mins)}</span>}
           {date && t.day && kind !== 'due' && <span>{relDay(t.day, s.today)}</span>}
           {kind === 'due' && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />{date ? `due ${relDay(t.due, s.today)}${t.dueTime ? ' ' + clock(t.dueTime) : ''}` : 'due'}</span>}
           {showDue && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />due {relDay(t.due, s.today)}</span>}
-          {kind === 'plan' && t.due && t.due === t.day && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />due</span>}
+          {kind === 'plan' && t.due && t.due === t.day && (late || t.dueTime) && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />due{t.dueTime && ` ${clock(t.dueTime)}`}</span>}
           {t.repeat && kind !== 'ghost' && <Icon n="repeat" />}
           {t.remind.length > 0 && !t.done && kind !== 'ghost' && <Icon n="bell" />}
           {t.mins > 0 && !time && kind !== 'due' && <span>{spent(t.mins)}</span>}
+          {t.place && kind !== 'due' && <span class="flag where"><Icon n="place" />{t.place}</span>}
+          {t.link && <Icon n="link" />}
+          {t.people && <Icon n="people" />}
           {t.steps?.length > 0 && <span class="flag"><Icon n="list" />{t.steps.filter((x) => x.done).length}/{t.steps.length}</span>}
           {t.notes && <Icon n="note" />}
         </span>
@@ -85,22 +88,16 @@ export function WeekView({ s, days, open, place, go, create }: Common & { start:
   const all = [...days], first = all[0][0], hasToday = days.has(s.today);
   const span = hoursFor(all.flatMap(([, items]) => items), hasToday ? now : '');
   useEffect(() => {
-    // A phone shows the week as one list, so start at today. The grid starts near the current time.
-    if (narrow) box.current?.querySelector('.today')?.scrollIntoView({ block: 'start' });
-    else if (hasToday && box.current) box.current.scrollTop = Math.max(0, toMin(now) - span.from * 60 - 120) * PX;
+    const el = box.current!;
+    if (hasToday) el.scrollTop = Math.max(0, toMin(now) - span.from * 60 - 120) * PX;
+    // A phone fits three days at a time, so it starts at today and swipes sideways.
+    if (narrow) { const col = el.querySelector<HTMLElement>('.week-top .today'); el.scrollLeft = col ? col.offsetLeft - el.querySelector<HTMLElement>('.week-top > span')!.offsetWidth : 0; }
   }, [first, narrow]);
   const head = (d: string, items: Item[]) => (
     <button class="date" onClick={() => go('day', d)} aria-label={`Open ${dayName(d)} ${dateShort(d)}`}>
       <span class="num">{dayNum(d)}</span><span class="name">{dayShort(d)}</span>{load(items) > 0 && <span class="load">{spent(load(items))}</span>}
     </button>);
   const look = (d: string) => `${tone(d)} ${d === s.today ? 'today' : ''} ${d < s.today ? 'past' : ''}`;
-  if (narrow) return (
-    <div class="week" ref={box}>{all.map(([d, items]) => (
-      <section key={d} class={`col ${look(d)}`} {...drop(place, d)}>{head(d, items)}
-        <div class="lines">
-          {items.map((i) => <div class="sized" key={i.task.id + i.kind} style={i.time && i.kind !== 'due' && i.task.mins > 30 ? { minHeight: `${Math.min(i.task.mins, 480) * 0.9}px` } : undefined}><TaskRow s={s} item={i} open={open} /></div>)}
-          <AddLine s={s} day={d} />
-        </div></section>))}</div>);
   return (
     <div class="week" ref={box}>
       <div class="week-top">
@@ -215,6 +212,13 @@ function TimeGrid(p: Pick<Common, 's' | 'open' | 'place' | 'create'> & { date: s
   );
 }
 
+/** The week across the top of a phone's day, to hop between days. */
+function DayStrip({ s, date, go }: Pick<Common, 's' | 'go'> & { date: string }) {
+  const from = weekStartOf(date, s.settings.weekStart), days = layout(s.tasks, from, addDays(from, 6));
+  return <nav class="strip" aria-label="Days this week">{[...days].map(([d, items]) => (
+    <button key={d} class={`${d === s.today ? 'today' : ''} ${items.some((i) => !i.task.done) ? 'has' : ''}`} aria-current={d === date ? 'date' : undefined} aria-label={`${dayName(d)} ${dateShort(d)}`} onClick={() => go('day', d)}><small>{dayShort(d).slice(0, 3)}</small><span>{dayNum(d)}</span></button>))}</nav>;
+}
+
 export function DayView({ s, date, open, place, go, create }: Common & { date: string }) {
   const items = layout(s.tasks, date, date).get(date)!;
   const timed = items.filter((i) => i.time), loose = items.filter((i) => !i.time);
@@ -227,6 +231,7 @@ export function DayView({ s, date, open, place, go, create }: Common & { date: s
   };
   return (
     <div class="day">
+      <DayStrip s={s} date={date} go={go} />
       <div class="day-lists" {...drop(place, date)}>
         <div class="big"><p>{relDay(date, s.today) === 'today' ? 'Today' : dayName(date)}<span>{left ? `${left} to do${mins ? `, ${spent(mins)} planned` : ''}` : real.length ? 'All done' : 'Nothing planned'}</span></p>
           {real.length > 0 && <div class="meter" role="img" aria-label={`${real.length - left} of ${real.length} done`}><i style={{ width: `${((real.length - left) / real.length) * 100}%` }} /></div>}</div>

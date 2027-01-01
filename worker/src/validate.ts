@@ -15,7 +15,7 @@ const isTimer = (v: unknown) => v === null || (isRecord(v) && Object.keys(v).len
 const isMarks = (v: unknown) => isRecord(v) && Object.keys(v).length <= 60 && Object.entries(v).every(([d, on]) => d !== '' && isDate(d) && isBool(on));
 
 const TASK: Record<string, (v: unknown) => boolean> = {
-  title: isText(500), notes: isText(10000), day: isDate, due: isDate,
+  title: isText(500), notes: isText(10000), place: isText(300), people: isText(300), link: isText(2000), day: isDate, due: isDate,
   time: (v) => v === '' || isTime(v), dueTime: (v) => v === '' || isTime(v),
   priority: isInt(0, 1), list: isInt(0, 7),
   repeat: (v) => ['', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'].includes(v as string),

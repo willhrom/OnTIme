@@ -7,7 +7,7 @@ import { androidShell, startNative } from './native.ts';
 import { clock, dateLong, dateShort, dayShort, layout, monthName, relDay, range, spent } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { DayView, MonthView, Side, TaskRow, WeekView } from './Views.tsx';
-import { Editor } from './Editor.tsx';
+import { Editor, useModal } from './Editor.tsx';
 import { SettingsPanel } from './Settings.tsx';
 import { SignIn } from './SignIn.tsx';
 import { Search } from './Search.tsx';
@@ -37,6 +37,7 @@ export function App() {
   const [at, setAt] = useState(readHash);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [settings, setSettings] = useState(false), [finding, setFinding] = useState(false);
+  const [adding, setAdding] = useState(false);
   const quick = useRef<HTMLInputElement>(null);
   const pending = useRef<string | undefined>(at.task);
   const lastToday = useRef(s.today);
@@ -65,7 +66,7 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) { e.preventDefault(); setFinding(true); return; }
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return;
-      const run = ({ '/': () => setFinding(true), f: () => go('tools'), b: () => go('board'), i: () => go('insights'), n: () => (quick.current ? quick.current.focus() : setDraft({ title: '' })), t: () => go(at.mode, s.today), d: () => go('day'), w: () => go('week'), m: () => go('month'), ArrowLeft: () => isCal && step(-1), ArrowRight: () => isCal && step(1) } as Record<string, () => void>)[e.key];
+      const run = ({ '/': () => setFinding(true), f: () => go('tools'), b: () => go('board'), i: () => go('insights'), n: () => (quick.current?.offsetParent ? quick.current.focus() : isCal ? setAdding(true) : setDraft({ title: '' })), t: () => go(at.mode, s.today), d: () => go('day'), w: () => go('week'), m: () => go('month'), ArrowLeft: () => isCal && step(-1), ArrowRight: () => isCal && step(1) } as Record<string, () => void>)[e.key];
       if (run) { e.preventDefault(); run(); }
     };
     addEventListener('keydown', key);
@@ -76,6 +77,10 @@ export function App() {
 
   const w = weekStartOf(at.date, s.settings.weekStart);
   const title = at.mode === 'day' ? dateLong(at.date) : at.mode === 'month' ? monthName(at.date) : at.mode === 'later' ? 'Unscheduled' : at.mode === 'tools' ? 'Focus and habits' : !isCal ? NAMES[at.mode] : `${dateShort(w)} – ${dateShort(addDays(w, 6))}`;
+  const end = addDays(w, 6), mon = (d: string) => monthName(d).slice(0, 3);
+  // Phones have room for less: the days themselves are on the screen right below.
+  const brief = at.mode === 'day' ? `${dayShort(at.date)}, ${dateShort(at.date)}` : at.mode === 'week' ? (w.slice(0, 7) === end.slice(0, 7) ? monthName(w) : `${mon(w)} – ${mon(end)}`) : at.mode === 'later' ? 'No date' : title;
+  const here = at.mode === 'month' ? at.date === s.today : at.mode === 'week' ? s.today >= w && s.today <= end : at.date === s.today;
   const place = (id: string, day: string, time?: string) => {
     const t = s.byId[id];
     if (!t || (t.day === day && (time === undefined || t.time === time))) return;
@@ -110,11 +115,11 @@ export function App() {
       </aside>
       <main>
         <header class="bar">
-          <h1>{at.mode === 'day' ? <><span class="full">{title}</span><span class="brief">{dayShort(at.date)}, {dateShort(at.date)}</span></> : title}</h1>
+          <h1><span class="full">{title}</span><span class="brief">{brief}</span></h1>
           <div class="bar-tools">
             {s.status === 'offline' && <span class="offline" title="Your changes are saved here and sync when you reconnect.">Offline{s.waiting ? `, ${s.waiting} to sync` : ''}</span>}
             <TimerChip s={s} show={at.mode !== 'tools'} go={() => go('tools')} />
-            {isCal && at.mode !== 'later' && <div class="step">
+            {isCal && at.mode !== 'later' && <div class={`step ${here ? 'here' : ''}`}>
               <button class="icon" onClick={() => step(-1)} aria-label={`Previous ${at.mode}`}><Icon n="left" /></button>
               <button class="quiet" onClick={() => go(at.mode, s.today)}>Today</button>
               <button class="icon" onClick={() => step(1)} aria-label={`Next ${at.mode}`}><Icon n="right" /></button>
@@ -126,7 +131,7 @@ export function App() {
         {demo && <p class="demo-note">You're looking around with sample tasks. Nothing here is saved. <a href="./">Sign in to start your own</a></p>}
         {isCal && <div class="under-bar">
           <QuickAdd input={quick} day={at.mode === 'day' ? at.date : ''} onMore={setDraft} />
-          <nav class="modes" aria-label="Calendar view">{CALENDAR.map((m) => <button key={m} class={m === 'later' ? 'narrow-only' : ''} aria-current={at.mode === m ? 'page' : undefined} onClick={() => go(m)}>{NAMES[m]}</button>)}</nav>
+          <nav class="modes" aria-label="Calendar view">{CALENDAR.map((m) => <button key={m} class={m === 'later' ? 'narrow-only' : ''} aria-current={at.mode === m ? 'page' : undefined} onClick={() => go(m)}>{m === 'later' ? 'No date' : NAMES[m]}</button>)}</nav>
         </div>}
         <div class={`stage ${dir.current}`} key={at.mode + (at.mode === 'day' ? at.date : at.mode === 'week' ? w : at.mode === 'month' ? at.date.slice(0, 7) : '')}>
           {at.mode === 'day' && <DayView {...common} date={at.date} />}
@@ -141,9 +146,11 @@ export function App() {
             {!s.tasks.some((t) => !t.day && !t.due && !t.done) && <p class="empty">Tasks you add without a date wait here until you pick a day.</p>}
           </div>}
         </div>
+        {isCal && <button class="fab" aria-label="Add a task" onClick={() => setAdding(true)}><Icon n="plus" /></button>}
         {nav('tabs')}
       </main>
       {draft && <Editor draft={draft} close={() => setDraft(null)} focus={(id) => focus(25, false, id)} />}
+      {adding && <Adder day={at.mode === 'day' || at.mode === 'month' ? at.date : ''} close={() => setAdding(false)} onMore={(d) => { setAdding(false); setDraft(d); }} />}
       {finding && <Search s={s} commands={commands} close={() => setFinding(false)} open={(t) => { setFinding(false); open(t); }} openNote={(id) => { setFinding(false); setNote(id); go('notes'); }} add={(title) => { setFinding(false); setDraft(parseQuick(title, s.today, s.settings.lists)); }} />}
       {settings && <SettingsPanel close={() => setSettings(false)} />}
       <Toasts />
@@ -151,7 +158,15 @@ export function App() {
   );
 }
 
-function QuickAdd({ input, day, onMore }: { input: preact.RefObject<HTMLInputElement | null>; day: string; onMore: (d: Draft) => void }) {
+/** Adding a task on a phone: the same box as on a computer, over the page with room to show what it understood. */
+function Adder({ day, close, onMore }: { day: string; close: () => void; onMore: (d: Draft) => void }) {
+  const box = useRef<HTMLDialogElement>(null), input = useRef<HTMLInputElement>(null);
+  useModal(box);
+  useEffect(() => input.current?.focus(), []);
+  return <dialog ref={box} class="finder adder" aria-label="Add a task" onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => { if (e.target === box.current) close(); }}><QuickAdd input={input} day={day} onMore={onMore} done={close} /></dialog>;
+}
+
+function QuickAdd({ input, day, onMore, done }: { input: preact.RefObject<HTMLInputElement | null>; day: string; onMore: (d: Draft) => void; done?: () => void }) {
   const s = useStore();
   const [text, setText] = useState('');
   const read = useMemo(() => {
@@ -164,17 +179,18 @@ function QuickAdd({ input, day, onMore }: { input: preact.RefObject<HTMLInputEle
     e.preventDefault();
     if (!read.title) return;
     addTask(read);
-    setText('');
+    setText(''); done?.();
     if (read.day !== day || !day) say(`Added “${short(read.title)}”${read.day ? ` for ${relDay(read.day, s.today)}` : read.due ? `, due ${relDay(read.due, s.today)}` : ' to Unscheduled'}`);
   };
   return (
     <form class="quick" onSubmit={add}>
-      <Icon n="plus" />
-      <input ref={input} value={text} maxLength={500} onInput={(e) => setText(e.currentTarget.value)} aria-label="Add a task" placeholder="Add a task, like “Send invoice tomorrow 3pm due Friday”" enterkeyhint="done" autocomplete="off" />
-      {text.trim() && <>
-        <span class="heard" aria-live="polite">{describe(read, s.today, s.settings.lists)}</span>
-        <button type="button" class="quiet" onClick={() => { onMore(read); setText(''); }}>Details</button>
-        <button class="solid">Add</button>
+      {!done && <Icon n="plus" />}
+      <input ref={input} value={text} maxLength={500} onInput={(e) => setText(e.currentTarget.value)} aria-label="Add a task" placeholder={done ? 'What needs doing?' : 'Add a task, like “Send invoice tomorrow 3pm due Friday”'} enterkeyhint="done" autocomplete="off" />
+      {done && !text.trim() && <span class="heard">Add when it is, like “Lunch tomorrow 12pm to 1pm”</span>}
+      {(done || text.trim()) && <>
+        {text.trim() && <span class="heard" aria-live="polite">{describe(read, s.today, s.settings.lists)}</span>}
+        <button type="button" class="quiet" onClick={() => { onMore(read); setText(''); }}>{done ? 'More options' : 'Details'}</button>
+        <button class="solid" disabled={!read.title}>Add</button>
       </>}
     </form>
   );
