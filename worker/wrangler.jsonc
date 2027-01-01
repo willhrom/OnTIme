@@ -1,0 +1,22 @@
+{
+  // The backend: accounts, live sync, reminders. No database to create by hand;
+  // every account gets its own private SQLite store (a Durable Object).
+  "name": "ontime",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNT", "class_name": "Account" },
+      { "name": "KEYS", "class_name": "Keys" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account", "Keys"] }],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 15, "period": 60 } },
+    { "name": "API_LIMIT", "namespace_id": "7302", "simple": { "limit": 300, "period": 60 } }
+  ]
+  // scripts/worker-config.mjs adds the web app files, settings and email binding at deploy time.
+}

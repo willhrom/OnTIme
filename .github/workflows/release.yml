@@ -1,0 +1,141 @@
+name: Release apps
+
+# Actions > Release apps > Run workflow, then type the new version. Installed Mac and
+# Windows apps find it by themselves.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version, like 1.0.1 (must be higher than the last one)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.api.outputs.url }}
+    steps:
+      - id: api
+        env:
+          VERSION: ${{ inputs.version }}
+          CUSTOM_API_URL: ${{ vars.API_URL }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          OWNER: ${{ github.repository_owner }}
+          NAME: ${{ github.event.repository.name }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Type a version like 1.0.1"; exit 1; }
+          site="${SITE_URL:-https://$OWNER.github.io/$NAME/}"
+          url="${CUSTOM_API_URL:-$(curl -fsSL "${site%/}/config.json" | jq -r .api)}" || true
+          [[ "$url" == https://* ]] || { echo "::error::Run 'Deploy site and backend' first, and check that GitHub Pages is on."; exit 1; }
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: prepare
+    permissions: { contents: write }
+    strategy:
+      max-parallel: 1 # both add to the same update file, so one at a time
+      matrix:
+        include:
+          - { os: macos-latest, args: --target universal-apple-darwin }
+          - { os: windows-latest, args: '' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      APP_VERSION: ${{ inputs.version }}
+      REPO: ${{ github.repository }}
+      VITE_API_URL: ${{ needs.prepare.outputs.api }}
+      DESKTOP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with: { node-version: 24, cache: npm }
+      - name: Add Mac build targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      # Optional: with an Apple Developer certificate, Macs open the app without a warning.
+      - name: Use Apple certificate if there is one
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          A: ${{ secrets.APPLE_CERTIFICATE }}
+          B: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          C: ${{ secrets.APPLE_ID }}
+          D: ${{ secrets.APPLE_PASSWORD }}
+          E: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          [ -n "$A" ] || exit 0
+          for pair in "APPLE_CERTIFICATE:$A" "APPLE_CERTIFICATE_PASSWORD:$B" "APPLE_ID:$C" "APPLE_PASSWORD:$D" "APPLE_TEAM_ID:$E"; do
+            { echo "${pair%%:*}<<__END__"; echo "${pair#*:}"; echo "__END__"; } >> "$GITHUB_ENV"
+          done
+      - run: node scripts/release-config.mjs
+        env:
+          TAURI_PUBKEY: ${{ vars.TAURI_PUBKEY }}
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v${{ inputs.version }}
+          releaseName: OnTime ${{ inputs.version }}
+          releaseBody: 'Mac: the .dmg file. Windows: the setup.exe file. Android: the .apk file. Installed Mac and Windows apps update themselves.'
+          releaseDraft: true
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }} --config src-tauri/release.conf.json
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with: { gradle-version: 8.11.1 }
+      - name: Build the APK
+        working-directory: android
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_HOST: ${{ needs.prepare.outputs.api }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/ontime.p12
+        run: |
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || { echo "::error::Secret ANDROID_KEYSTORE_BASE64 is missing. Run 'npm run setup'."; exit 1; }
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          gradle --no-daemon assembleRelease
+          mv app/build/outputs/apk/release/app-release.apk "../OnTime_${APP_VERSION}.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: apk, path: '*.apk', if-no-files-found: error }
+
+  publish:
+    needs: [desktop, android]
+    # An Android problem shouldn't hold back the Mac and Windows update.
+    if: ${{ !cancelled() && needs.desktop.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android.result == 'success'
+        with: { name: apk }
+      - run: |
+          if ls *.apk >/dev/null 2>&1; then gh release upload "$TAG" *.apk --clobber; fi
+          gh release edit "$TAG" --draft=false --latest

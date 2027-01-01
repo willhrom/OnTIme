@@ -1,0 +1,61 @@
+import type { Habit, Settings, Task } from '../../shared/types.ts';
+import { addDays, dayDiff, nextDate, weekStartOf } from '../../shared/time.ts';
+
+export interface Item { task: Task; kind: 'plan' | 'due' | 'ghost'; time: string }
+
+const order = (a: Item, b: Item) =>
+  +a.task.done - +b.task.done || (a.time || '99').localeCompare(b.time || '99') || b.task.priority - a.task.priority || a.task.created - b.task.created;
+
+/** Sorts tasks into days for a range. A deadline on another day than the plan shows up as its own marker. */
+export function layout(tasks: Task[], from: string, to: string): Map<string, Item[]> {
+  const days = new Map<string, Item[]>();
+  for (let d = from; d <= to; d = addDays(d, 1)) days.set(d, []);
+  for (const t of tasks) {
+    if (t.day) days.get(t.day)?.push({ task: t, kind: 'plan', time: t.time });
+    if (t.due && t.due !== t.day) days.get(t.due)?.push({ task: t, kind: 'due', time: t.dueTime });
+    if (t.repeat && !t.done) {
+      // Later repeats don't exist until this one is ticked, so preview them.
+      const first = t.day || t.due;
+      if (!first) continue;
+      const want = t.monthDay || +first.slice(8);
+      for (let d = nextDate(first, t.repeat, want), i = 0; d <= to && i < 4000; d = nextDate(d, t.repeat, want), i++) days.get(d)?.push({ task: t, kind: 'ghost', time: t.day ? t.time : t.dueTime });
+    }
+  }
+  for (const l of days.values()) l.sort(order);
+  return days;
+}
+export const isLate = (t: Task, today: string) => !t.done && !!t.due && t.due < today;
+export const leftOver = (tasks: Task[], today: string) => tasks.filter((t) => !t.done && ((t.day && t.day < today) || (!t.day && isLate(t, today))));
+
+/** Days in a row for daily habits, weeks in a row that met the goal for the rest. Today still counts as open. */
+export function streak(h: Habit, today: string, weekStart: Settings['weekStart']): string {
+  let n = 0;
+  if (h.goal === 7) {
+    for (let d = h.log[today] ? today : addDays(today, -1); h.log[d]; d = addDays(d, -1)) n++;
+    return n > 1 ? `${n} days in a row` : '';
+  }
+  const met = (w: string) => Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => h.log[d]).length >= h.goal;
+  const w = weekStartOf(today, weekStart);
+  for (let d = met(w) ? w : addDays(w, -7); met(d); d = addDays(d, -7)) n++;
+  return n > 1 ? `${n} weeks in a row` : '';
+}
+export const spent = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
+
+// ---- wording ----
+const f = (o: Intl.DateTimeFormatOptions) => { const x = new Intl.DateTimeFormat(undefined, { ...o, timeZone: 'UTC' }); return (d: string) => x.format(new Date(d + 'T12:00:00Z')); };
+export const dayName = f({ weekday: 'long' });
+export const dayShort = f({ weekday: 'short' });
+export const monthName = f({ month: 'long', year: 'numeric' });
+export const dateShort = f({ month: 'short', day: 'numeric' });
+export const dateLong = f({ weekday: 'long', month: 'long', day: 'numeric' });
+export const dayNum = (d: string) => String(+d.slice(8));
+export function relDay(d: string, today: string) {
+  const n = dayDiff(d, today);
+  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? dayShort(d) : dateShort(d);
+}
+const tf = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+export const clock = (t: string) => tf.format(new Date(`2000-01-01T${t}:00Z`)).replace(':00', '').replace(/\s?([AP])M/, (_, x) => x.toLowerCase() + 'm');
+export const remindWords = (m: number, timed: boolean) =>
+  m === 0 ? (timed ? 'At the time' : 'That morning') : m % 10080 === 0 ? `${m / 10080} ${m === 10080 ? 'week' : 'weeks'} before`
+    : m % 1440 === 0 ? `${m / 1440} ${m === 1440 ? 'day' : 'days'} before` : m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'} before` : `${m} min before`;
+export const REPEATS = { '': 'Never', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' } as const;

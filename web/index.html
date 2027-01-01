@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OnTime, a planner for your week</title>
+  <meta name="description" content="Plan your days and weeks, set due dates, and get reminded by email or notification on every device.">
+  <link rel="icon" href="./app/icon.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="top"><a class="brand" href="./"><img src="./app/icon.svg" alt="" width="32" height="32">OnTime</a><a class="open" href="./app/">Open OnTime</a></header>
+  <main>
+    <section class="lead">
+      <h1>See the whole week. Get it done on time.</h1>
+      <p>Write down what you need to do, give it a day and a due date, and OnTime reminds you by email or notification. Plan your day on a timeline, move work across a board, keep notes, and see how your week went. Every device stays in step.</p>
+      <p class="acts"><a class="open big" href="./app/">Open in your browser</a><a href="./app/?demo">Look around with sample tasks</a></p>
+    </section>
+    <div class="shots"><picture><source srcset="./shots/week-dark.webp" media="(prefers-color-scheme: dark)"><img src="./shots/week.webp" width="1360" height="860" alt="OnTime's week view: seven day columns with tasks, today marked in yellow, and a list of what is due soon."></picture></div>
+    <section class="get" id="get">
+      <h2>Get the apps</h2>
+      <div class="places">
+        <div><h3>Mac</h3><p>Works on Apple silicon and Intel. The first time, open System Settings, then Privacy &amp; Security, and choose Open Anyway.</p><a data-asset="dmg" href="#get">Download for Mac</a></div>
+        <div><h3>Windows</h3><p>If Windows shows a blue warning the first time, choose More info, then Run anyway.</p><a data-asset="exe" href="#get">Download for Windows</a></div>
+        <div><h3>Android</h3><p>Open the download on your phone and allow installs from your browser when asked.</p><a data-asset="apk" href="#get">Download for Android</a></div>
+        <div><h3>iPhone and iPad</h3><p>Open OnTime in Safari, tap Share, then Add to Home Screen. Open it from there to turn on notifications.</p><a href="./app/">Open in Safari</a></div>
+      </div>
+      <p class="note" id="release">The Mac and Windows apps update themselves. On phones and the web you always get the newest version.</p>
+    </section>
+  </main>
+  <script type="module" src="./src/landing.ts"></script>
+</body>
+</html>

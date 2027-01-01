@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appName">OnTime</string>
+    <color name="desk">#FFFFFF</color>
+    <color name="deskDark">#16191F</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="paperDark">#16191F</color>
+    <color name="splash">#FFFFFF</color>
+    <color name="iconBlue">#2B5CE6</color>
+</resources>

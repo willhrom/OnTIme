@@ -1,0 +1,191 @@
+/** Runs the real backend locally and drives it as two devices would. */
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+const PORT = 8799, API = `http://127.0.0.1:${PORT}/api`, ORIGIN = 'https://me.github.io';
+let server: ChildProcess, log = '';
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(f: () => T | Promise<T>, ms = 5000): Promise<NonNullable<T>> {
+  const end = Date.now() + ms;
+  for (;;) { const v = await f(); if (v) return v as NonNullable<T>; if (Date.now() > end) throw new Error('timed out'); await wait(50); }
+}
+async function call(path: string, body?: unknown, token?: string, origin = ORIGIN) {
+  const res = await fetch(API + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, cors: res.headers.get('access-control-allow-origin'), data: (await res.json().catch(() => null)) as any };
+}
+const mails = () => [...log.matchAll(/MAIL (\{.*\})/g)].map((m) => JSON.parse(m[1]) as { to: string; subject: string; text: string });
+const op = (key: string, patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'task', key, patch });
+const key = () => randomBytes(32).toString('base64url');
+const lastCode = (to: string) => mails().filter((m) => m.to === to && /is your OnTime code/.test(m.subject)).at(-1)!.subject.split(' ')[0];
+
+async function signUp(email: string, authKey: string) {
+  const n = mails().length;
+  expect((await call('/auth/start', { email })).status).toBe(200);
+  await until(() => mails().length > n);
+  const r = await call('/auth/complete', { email, code: lastCode(email), authKey, tz: 'UTC', label: 'Phone' });
+  expect(r.status).toBe(200);
+  return r.data.token as string;
+}
+async function signIn(email: string, authKey: string) {
+  const n = mails().length;
+  expect((await call('/auth/login', { email, authKey })).data).toEqual({ needCode: true });
+  await until(() => mails().length > n);
+  return (await call('/auth/login', { email, authKey, code: lastCode(email), label: 'Mac' })).data.token as string;
+}
+function live(token: string) {
+  const got: any[] = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/live`, ['ontime', `t.${token}`]);
+  const state = { got, ws, closed: 0 };
+  ws.onmessage = (e) => got.push(e.data === 'pong' ? 'pong' : JSON.parse(e.data));
+  ws.onclose = (e) => { state.closed = e.code; };
+  return until(() => ws.readyState === 1).then(() => state);
+}
+
+beforeAll(async () => {
+  server = spawn('npx', ['wrangler', 'dev', '--config', 'worker/wrangler.jsonc', '--port', String(PORT), '--ip', '127.0.0.1',
+    '--persist-to', mkdtempSync(join(tmpdir(), 'ontime-')), '--show-interactive-dev-session=false',
+    '--var', `ALLOWED_ORIGINS:${ORIGIN}`, '--var', 'ALLOWED_EMAILS:ann@x.test,bob@x.test,cat@x.test,dee@x.test', '--var', 'EMAIL_PROVIDER:log', '--var', 'APP_URL:https://me.github.io/ontime/app/'],
+    { detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  server.stdout!.on('data', (d) => (log += d));
+  server.stderr!.on('data', (d) => (log += d));
+  await until(() => fetch(`${API}/health`).then((r) => r.ok, () => false), 80_000).catch(() => { throw new Error(log); });
+});
+afterAll(() => { try { process.kill(-server.pid!); } catch { /* gone */ } });
+
+test('sign-up, two-step sign-in and live sync between two devices', async () => {
+  const k = key();
+  const phone = await signUp('ann@x.test', k);
+  const mac = await signIn('ANN@x.test'.toLowerCase(), k);
+  const socket = await live(mac);
+  socket.ws.send('ping');
+  await until(() => socket.got.includes('pong'));
+
+  const first = (await call('/sync', { since: 0, ops: [] }, mac)).data;
+  expect(first.full).toBe(true);
+  const started = Date.now();
+  const o = op('task-aaaa', { title: 'Book dentist', day: '2027-01-04' });
+  await call('/sync', { since: 0, ops: [o] }, phone);
+  await until(() => socket.got.find((m) => m.t === 'changed'));
+  console.log(`change reached the second device in ${Date.now() - started} ms`);
+  const seen = (await call('/sync', { since: first.rev, ops: [] }, mac)).data;
+  expect(seen.full).toBe(false);
+  expect(seen.tasks.map((t: any) => t.title)).toEqual(['Book dentist']);
+
+  // Edits to different fields from two devices both survive; a resent change is applied once.
+  await call('/sync', { since: 0, ops: [op('task-aaaa', { notes: 'bring card' })] }, phone);
+  await call('/sync', { since: 0, ops: [op('task-aaaa', { title: 'Book dentist for Sam' })] }, mac);
+  const merged = (await call('/sync', { since: 0, ops: [o] }, phone)).data.tasks[0];
+  expect(merged).toMatchObject({ title: 'Book dentist for Sam', notes: 'bring card' });
+
+  // Deletes reach the other device, and a late edit doesn't resurrect the task.
+  const { rev } = (await call('/sync', { since: 0, ops: [op('task-aaaa', null)] }, phone)).data;
+  expect((await call('/sync', { since: rev - 1, ops: [op('task-aaaa', { notes: 'late' })] }, mac)).data.gone).toEqual(['task-aaaa']);
+
+  // Signing one device out cuts its live connection at once.
+  const list = (await call('/account', undefined, phone)).data.sessions;
+  expect(list).toHaveLength(2);
+  await call('/sessions/end', { id: list.find((s: any) => !s.current).id }, phone);
+  await until(() => socket.closed === 4001);
+  expect((await call('/sync', { since: 0, ops: [] }, mac)).status).toBe(401);
+});
+
+test('strangers get nowhere', async () => {
+  const before = mails().length;
+  expect((await call('/auth/start', { email: 'eve@evil.test' })).status).toBe(200);
+  await wait(500);
+  expect(mails().length).toBe(before);
+  expect((await call('/auth/login', { email: 'eve@evil.test', authKey: key() })).status).toBe(401);
+  expect((await call('/sync', { since: 0, ops: [] })).status).toBe(401);
+  expect((await call('/sync', { since: 0, ops: [] }, 'a'.repeat(64) + '.' + 'b'.repeat(43))).status).toBe(401);
+  expect((await call('/health', undefined, undefined, 'https://evil.test')).status).toBe(403);
+  expect((await call('/health')).cors).toBe(ORIGIN);
+
+  const k = key(), bob = await signUp('bob@x.test', k);
+  await call('/sync', { since: 0, ops: [op('task-bobs', { title: 'private' })] }, bob);
+  // Bob's secret doesn't open another account, even with that account's id.
+  const other = await signUp('dee@x.test', key());
+  expect((await call('/sync', { since: 0, ops: [] }, other.split('.')[0] + '.' + bob.split('.')[1])).status).toBe(401);
+  expect((await call('/sync', { since: 0, ops: [] }, other)).data.tasks).toEqual([]);
+  expect((await call('/push', { endpoint: 'https://internal.test/x', p256dh: 'x', auth: 'y' }, bob)).status).toBe(400);
+  expect((await call('/account/delete', { authKey: key() }, bob)).status).toBe(403);
+  expect((await call('/account/delete', { authKey: k }, bob)).status).toBe(200);
+  expect((await call('/sync', { since: 0, ops: [] }, bob)).status).toBe(401);
+});
+
+test('reminders fire on time by email and to open apps, and codes cannot be guessed', async () => {
+  await wait(61_000); // let the per-minute sign-in limit reset
+  const cat = await signUp('cat@x.test', key());
+  const socket = await live(cat);
+  const { lastNotice } = (await call('/sync', { since: 0, ops: [] }, cat)).data;
+  const at = new Date(Math.ceil((Date.now() + 5000) / 60000) * 60000);
+  const day = at.toISOString().slice(0, 10), time = at.toISOString().slice(11, 16);
+  await call('/sync', { since: 0, ops: [
+    op('task-rent', { title: 'Pay rent', due: day, dueTime: time, remind: [0] }),
+    op('task-done', { title: 'Already done', due: day, dueTime: time, remind: [0], done: true }),
+    { id: 'op-settings', kind: 'settings', patch: { digest: true, digestTime: time } },
+  ] }, cat);
+  await until(() => mails().find((m) => m.subject.startsWith('Reminder: Pay rent')), 75_000);
+  console.log(`reminder email sent ${Date.now() - at.getTime()} ms after it was due`);
+  await until(() => mails().find((m) => /^Your \w+day: 1 task$/.test(m.subject)));
+  await until(() => socket.got.find((m) => m.t === 'notice'));
+  const { notices } = (await call('/sync', { since: 0, ops: [], noticesAfter: lastNotice }, cat)).data;
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({ title: 'Pay rent', taskId: 'task-rent' });
+  await wait(3000);
+  expect(mails().filter((m) => m.to === 'cat@x.test' && !/code/.test(m.subject))).toHaveLength(2);
+
+  // Two devices tick different days of one habit at once; both survive.
+  const hop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'habit', key: 'habit-read', patch });
+  await call('/sync', { since: 0, ops: [hop({ name: 'Read', goal: 7, created: 1 })] }, cat);
+  await Promise.all([call('/sync', { since: 0, ops: [hop({ mark: { '2026-12-30': true } })] }, cat), call('/sync', { since: 0, ops: [hop({ mark: { '2026-12-31': true, '2026-12-01': false } })] }, cat)]);
+  expect((await call('/sync', { since: 0, ops: [] }, cat)).data.habits[0]).toMatchObject({ name: 'Read', log: { '2026-12-30': 1, '2026-12-31': 1 } });
+  expect((await call('/sync', { since: 0, ops: [hop({ mark: { nope: true } })] }, cat)).data.rejected).toHaveLength(1);
+
+  // Notes sync field by field, and an edit can't bring back a deleted one.
+  const nop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'note', key: 'note-trip', patch });
+  await call('/sync', { since: 0, ops: [nop({ title: 'Trip', created: 5, updated: 5 })] }, cat);
+  const noted = (await call('/sync', { since: 0, ops: [nop({ body: 'Pack a hat', updated: 6 }), nop({ body: 'x'.repeat(10001) })] }, cat)).data;
+  expect(noted.notes).toEqual([{ id: 'note-trip', title: 'Trip', body: 'Pack a hat', pinned: false, created: 5, updated: 6 }]);
+  expect(noted.rejected).toHaveLength(1);
+  const gone = (await call('/sync', { since: noted.rev, ops: [nop(null), nop({ body: 'late' })] }, cat)).data;
+  expect(gone.gone).toEqual(['note-trip']);
+
+  // The server ends a focus session, notifies, and counts it once.
+  const set = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'settings', patch });
+  const timer = (left: number, mins: number, more = {}) => ({ timer: { end: Date.now() + left, mins, rest: false, task: 'task-rent', left: 0, ...more } });
+  await call('/sync', { since: 0, ops: [set({ ...timer(1500, 25), focus: { '2026-01-01': 999 } })] }, cat);
+  const done = await until(async () => { const r = (await call('/sync', { since: 0, ops: [], noticesAfter: lastNotice }, cat)).data; return r.settings.timer === null && r; }, 8000);
+  expect(done.notices.at(-1).title).toBe('25 minutes done');
+  expect(Object.values(done.settings.focus)).toEqual([25]);
+  expect(done.tasks.find((t: any) => t.id === 'task-rent').focus).toBe(25);
+  // Finishing early counts only the time worked; breaks and paused time don't count.
+  await call('/sync', { since: 0, ops: [set(timer(0, 25, { left: 15 * 60000 }))] }, cat);
+  await call('/sync', { since: 0, ops: [set({ timer: null })] }, cat);
+  await call('/sync', { since: 0, ops: [set(timer(60000, 5, { rest: true }))] }, cat);
+  expect(Object.values((await call('/sync', { since: 0, ops: [set({ timer: null })] }, cat)).data.settings.focus)).toEqual([35]);
+
+  // The calendar link works without signing in, and dies when it's turned off.
+  const { key: feed } = (await call('/feed', { on: true }, cat)).data;
+  const ics = await fetch(`${API}/calendar/${feed}.ics`);
+  expect(ics.headers.get('content-type')).toContain('text/calendar');
+  expect(await ics.text()).toContain('SUMMARY:Due: Pay rent');
+  expect((await fetch(`${API}/calendar/${feed.slice(0, -4)}AAAA.ics`)).status).toBe(404);
+  expect((await fetch(`${API}/sync`, { method: 'POST', body: '{}', headers: { Authorization: `Bearer ${feed}` } })).status).toBe(401);
+  await call('/feed', { on: false }, cat);
+  expect((await fetch(`${API}/calendar/${feed}.ics`)).status).toBe(404);
+
+  await call('/auth/start', { email: 'cat@x.test' });
+  await wait(300);
+  const real = lastCode('cat@x.test'), bad = real === '00000000' ? '11111111' : '00000000';
+  for (let i = 0; i < 5; i++) expect((await call('/auth/complete', { email: 'cat@x.test', code: bad, authKey: key() })).status).toBe(400);
+  expect((await call('/auth/complete', { email: 'cat@x.test', code: real, authKey: key() })).status).toBe(400);
+});

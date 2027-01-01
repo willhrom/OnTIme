@@ -1,0 +1,23 @@
+@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url(@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2) format('woff2'); unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20C0; }
+@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url(@fontsource-variable/geist/files/geist-latin-wght-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215; }
+:root {
+  --desk: #f3f4f7; --paper: #fff; --raise: #fff; --rule: #eceef2; --rule2: #dfe2e8; --box: #9aa1ae; --ink: #15181e; --soft: #5f6775;
+  --pen: #2b5ce6; --on-pen: #fff; --tint: #edf2fe; --red: #c42f38; --hover: #15181e0a; --lift: 0 1px 2px #0d122012;
+  --l0: #2f66e0; --l1: #b8620a; --l2: #0d8a7a; --l3: #8a4fc7; --l4: #c43a68;
+  color-scheme: light;
+}
+:root[data-theme=dark] {
+  --desk: #0e1014; --paper: #16191f; --raise: #1d2129; --rule: #232730; --rule2: #303642; --box: #6c7585; --ink: #eceef2; --soft: #9aa3b2;
+  --pen: #86a7ff; --on-pen: #0c1226; --tint: #1e2842; --red: #ff8a8f; --hover: #ffffff0d; --lift: 0 1px 2px #0005;
+  --l0: #5b8def; --l1: #c97a28; --l2: #1f9e8c; --l3: #a06be0; --l4: #db5c86;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
+  --desk: #0e1014; --paper: #16191f; --raise: #1d2129; --rule: #232730; --rule2: #303642; --box: #6c7585; --ink: #eceef2; --soft: #9aa3b2;
+  --pen: #86a7ff; --on-pen: #0c1226; --tint: #1e2842; --red: #ff8a8f; --hover: #ffffff0d; --lift: 0 1px 2px #0005;
+  --l0: #5b8def; --l1: #c97a28; --l2: #1f9e8c; --l3: #a06be0; --l4: #db5c86;
+  color-scheme: dark;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: var(--ink); font: 14px/1.45 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }

@@ -1,0 +1,133 @@
+import { expect, test } from 'vitest';
+import crypto from 'node:crypto';
+import * as ece from 'http_ece';
+import { addMonths, anchor, nextDate, weekStartOf, zoned } from '../shared/time.ts';
+import { encrypt, generateVapid, isPushService, vapidHeader } from '../worker/src/push.ts';
+import { esc, reminderMail } from '../worker/src/mail.ts';
+import { calendar } from '../worker/src/calendar.ts';
+import { streak } from '../web/src/plan.ts';
+import { DEFAULT_SETTINGS, EMPTY_TASK } from '../shared/types.ts';
+import { network } from '../worker/src/index.ts';
+import { digits } from '../worker/src/crypto.ts';
+import { readOp } from '../worker/src/validate.ts';
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+test('wall-clock times land on the right instant, including clock changes', () => {
+  const la = 'America/Los_Angeles';
+  expect(iso(zoned('2027-01-15', '09:00', la))).toBe('2027-01-15T17:00:00.000Z');
+  expect(iso(zoned('2027-07-15', '09:00', la))).toBe('2027-07-15T16:00:00.000Z');
+  // Clocks jump 02:00 to 03:00 on 14 March 2027.
+  expect(iso(zoned('2027-03-14', '01:59', la))).toBe('2027-03-14T09:59:00.000Z');
+  expect(iso(zoned('2027-03-14', '03:00', la))).toBe('2027-03-14T10:00:00.000Z');
+  expect(iso(zoned('2027-03-14', '02:30', la))).toBe('2027-03-14T10:30:00.000Z');
+  expect(iso(zoned('2027-06-01', '00:15', 'Asia/Kolkata'))).toBe('2027-05-31T18:45:00.000Z');
+  expect(iso(zoned('2027-06-01', '00:00', 'Pacific/Auckland'))).toBe('2027-05-31T12:00:00.000Z');
+});
+
+test('repeats', () => {
+  expect(nextDate('2027-01-01', 'weekdays')).toBe('2027-01-04');
+  expect(nextDate('2026-12-31', 'daily')).toBe('2027-01-01');
+  expect(addMonths('2027-01-31', 1)).toBe('2027-02-28');
+  expect(addMonths('2028-01-31', 1)).toBe('2028-02-29');
+  expect(addMonths('2027-01-15', -1)).toBe('2026-12-15');
+  expect(weekStartOf('2027-01-03', 1)).toBe('2026-12-28');
+  expect(weekStartOf('2027-01-03', 0)).toBe('2027-01-03');
+});
+
+test('reminders count from the deadline when there is one', () => {
+  const s = { tz: 'UTC', morning: '08:00' };
+  expect(iso(anchor({ day: '2027-01-01', time: '10:00', due: '2027-01-03', dueTime: '' }, s)!.at)).toBe('2027-01-03T08:00:00.000Z');
+  expect(iso(anchor({ day: '2027-01-01', time: '10:00', due: '', dueTime: '' }, s)!.at)).toBe('2027-01-01T10:00:00.000Z');
+  expect(anchor({ day: '', time: '', due: '', dueTime: '' }, s)).toBeNull();
+});
+
+test('a device can decrypt the push, and the signature verifies', async () => {
+  const device = crypto.createECDH('prime256v1');
+  device.generateKeys();
+  const auth = crypto.randomBytes(16);
+  const body = await encrypt({ endpoint: '', p256dh: device.getPublicKey('base64url'), auth: auth.toString('base64url') }, '{"title":"Zoë’s fête"}');
+  const plain = ece.decrypt(Buffer.from(body), { version: 'aes128gcm', privateKey: device, authSecret: auth.toString('base64url') });
+  expect(plain.toString('utf8')).toBe('{"title":"Zoë’s fête"}');
+
+  const keys = await generateVapid();
+  const [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(await vapidHeader(keys, 'https://fcm.googleapis.com/x', 'https://a.example'))!;
+  const [h, p, sig] = jwt.split('.');
+  const pub = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: keys.jwk.x!, y: keys.jwk.y! }, format: 'jwk' });
+  expect(crypto.verify('sha256', Buffer.from(`${h}.${p}`), { key: pub, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'))).toBe(true);
+  expect(k).toBe(keys.publicKey);
+  expect(JSON.parse(Buffer.from(p, 'base64url').toString()).aud).toBe('https://fcm.googleapis.com');
+});
+
+test('push endpoints are limited to real push services', () => {
+  expect(isPushService('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
+  expect(isPushService('https://web.push.apple.com/abc')).toBe(true);
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.test/x', 'https://evilpush.apple.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x', 'nope'])
+    expect(isPushService(bad), bad).toBe(false);
+});
+
+test('changes are validated', () => {
+  const op = (patch: unknown) => readOp({ id: 'abcdef', kind: 'task', key: 'task-1', patch });
+  expect(op({ title: 'x', due: '2027-02-28', remind: [0, 60] })).toBeTruthy();
+  expect(op({ due: '2027-02-30' })).toBeNull();
+  expect(op({ time: '25:00' })).toBeNull();
+  expect(op({ title: 'x'.repeat(501) })).toBeNull();
+  expect(op({ remind: [-5] })).toBeNull();
+  expect((op({ title: 'x', id: 'other', evil: 1 }) as { patch: object }).patch).toEqual({ title: 'x' });
+  expect(readOp({ id: 'abcdef', kind: 'settings', patch: { tz: 'Mars/Olympus' } })).toBeNull();
+  expect(readOp(null)).toBeNull();
+});
+
+test('task text cannot inject HTML into emails', () => {
+  expect(esc('<img src=x onerror="a">')).toBe('&lt;img src=x onerror=&quot;a&quot;&gt;');
+  expect(reminderMail([{ title: '<script>', when: 'due today' }], '').html).not.toContain('<script>');
+});
+
+test('calendar feed', () => {
+  const s = { ...DEFAULT_SETTINGS, tz: 'America/Los_Angeles' };
+  const now = Date.parse('2027-03-01T12:00:00Z');
+  const out = calendar([
+    { ...EMPTY_TASK, id: 'aaaaaa', title: 'Gym, then; lunch\nEND:VCALENDAR', day: '2027-03-08', time: '09:00', repeat: 'weekly', notes: 'é'.repeat(100) },
+    { ...EMPTY_TASK, id: 'bbbbbb', title: 'Taxes', due: '2027-03-31' },
+    { ...EMPTY_TASK, id: 'cccccc', title: 'Finished', day: '2027-03-08', done: true },
+  ], s, now);
+  expect(out).toContain('SUMMARY:Gym\\, then\\; lunch\\nEND:VCALENDAR');
+  expect(out).toContain('DTSTART:20270308T170000Z'); // 9am before the clocks change
+  expect(out).toContain('DTSTART:20270315T160000Z'); // 9am after
+  expect(out).toContain('SUMMARY:Due: Taxes\r\nDTSTART;VALUE=DATE:20270331\r\nDTEND;VALUE=DATE:20270401');
+  expect(out).not.toContain('Finished');
+  expect(out.match(/^END:VCALENDAR/gm)).toHaveLength(1);
+  for (const line of out.split('\r\n')) expect(Buffer.byteLength(line)).toBeLessThanOrEqual(75);
+});
+
+test('streaks', () => {
+  const h = (goal: number, ...days: string[]) => ({ id: 'h', name: '', list: 0, created: 0, goal, log: Object.fromEntries(days.map((d) => [d, 1 as const])) });
+  expect(streak(h(7, '2026-12-29', '2026-12-30'), '2026-12-31', 1)).toBe('2 days in a row'); // today is still open
+  expect(streak(h(7, '2026-12-28', '2026-12-29'), '2026-12-31', 1)).toBe('');
+  expect(streak(h(2, '2026-12-14', '2026-12-20', '2026-12-21', '2026-12-22'), '2026-12-31', 1)).toBe('2 weeks in a row');
+});
+
+test('month-end repeats come back to the 31st', () => {
+  let d = '2027-01-31'; const seen = [];
+  for (let i = 0; i < 4; i++) seen.push((d = nextDate(d, 'monthly', 31)));
+  expect(seen).toEqual(['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31']);
+  expect(nextDate(nextDate(nextDate(nextDate('2028-02-29', 'yearly', 29), 'yearly', 29), 'yearly', 29), 'yearly', 29)).toBe('2032-02-29');
+});
+
+test('an old repeating task cannot flood the calendar feed', () => {
+  const out = calendar([{ ...EMPTY_TASK, id: 'aaaaaa', title: 'Old', day: '1999-01-01', repeat: 'daily' }], DEFAULT_SETTINGS, Date.parse('2027-03-01T12:00:00Z'));
+  expect(out.match(/BEGIN:VEVENT/g)!.length).toBeLessThan(200);
+});
+
+test('IPv6 addresses are limited by network, not one by one', () => {
+  expect(network('2001:db8:1:2:aaaa::1')).toBe(network('2001:0db8:0001:0002:ffff:1:2:3'));
+  expect(network('2001:db8:1:3::1')).not.toBe(network('2001:db8:1:2::1'));
+  expect(network('::1')).toBe('0:0:0:0::/64');
+  expect(network('203.0.113.9')).toBe('203.0.113.9');
+});
+
+test('codes have the right length and spread', () => {
+  const all = Array.from({ length: 2000 }, () => digits(8));
+  expect(all.every((c) => /^\d{8}$/.test(c))).toBe(true);
+  expect(new Set(all).size).toBeGreaterThan(1990);
+});

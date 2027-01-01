@@ -1,0 +1,16 @@
+node_modules
+dist/
+dist-worker/
+.wrangler/
+.keys/
+.secrets.json
+.env*
+.dev.vars
+worker/wrangler.deploy.json
+src-tauri/target/
+src-tauri/gen/
+src-tauri/release.conf.json
+android/.gradle/
+android/build/
+android/app/build/
+.DS_Store

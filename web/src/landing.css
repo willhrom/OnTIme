@@ -1,0 +1,17 @@
+body { font-size: 16px; background: var(--paper); }
+a { color: var(--pen); font-weight: 500; text-underline-offset: 3px; }
+h1, h2, h3, p { margin: 0; }
+.top, main { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+.top { display: flex; justify-content: space-between; align-items: center; height: 72px; }
+.brand { display: flex; gap: 10px; align-items: center; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 17px; }
+.open { background: var(--pen); color: var(--on-pen); text-decoration: none; padding: 9px 17px; border-radius: 10px; } .open:hover { background: color-mix(in srgb, var(--pen) 88%, var(--ink)); } .open.big { padding: 11px 20px; }
+.lead { padding: 56px 0 48px; max-width: 680px; display: grid; gap: 20px; }
+.lead h1 { font-size: clamp(38px, 5.4vw, 62px); font-weight: 640; line-height: 1.04; letter-spacing: -.04em; text-wrap: balance; }
+.lead p { color: var(--soft); font-size: 18px; line-height: 1.55; } .lead .acts { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; font-size: 16px; margin-top: 6px; }
+.shots { border: 1px solid var(--rule2); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px -36px #1c212666; } .shots img { display: block; width: 100%; height: auto; }
+.get { padding: 76px 0 80px; } .get h2 { font-size: 30px; font-weight: 640; letter-spacing: -.03em; margin-bottom: 20px; }
+.places { display: grid; grid-template-columns: repeat(4, 1fr); border: solid var(--rule2); border-width: 1px 0; }
+.places > div { padding: 22px 22px 24px; border-left: 1px solid var(--rule2); display: flex; flex-direction: column; gap: 8px; } .places > div:first-child { border-left: 0; padding-left: 0; }
+.places h3 { font-size: 16px; font-weight: 600; } .places p { font-size: 15px; color: var(--soft); flex: 1; } .places a { font-size: 15px; } .note { margin-top: 18px; color: var(--soft); font-size: 15px; }
+@media (max-width: 900px) { .places { grid-template-columns: 1fr 1fr; } .places > div:nth-child(3) { border-left: 0; padding-left: 0; } .places > div:nth-child(n+3) { border-top: 1px solid var(--rule2); } }
+@media (max-width: 560px) { .top, main { padding: 0 18px; } .lead { padding: 28px 0 32px; } .shots img { width: 760px; max-width: none; } .places { grid-template-columns: 1fr; } .places > div { border-left: 0; border-top: 1px solid var(--rule2); padding-left: 0; } .places > div:first-child { border-top: 0; } }
