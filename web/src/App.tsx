@@ -4,7 +4,7 @@ import type { Task, TaskPatch } from '../../shared/types.ts';
 import { addDays, addMonths, weekStartOf } from '../../shared/time.ts';
 import { addNote, addTask, demo, editTask, hush, say, short, startTimer, state, useStore } from './store.ts';
 import { androidShell, startNative } from './native.ts';
-import { clock, dateLong, dateShort, dayShort, layout, monthName, relDay, spent } from './plan.ts';
+import { clock, dateLong, dateShort, dayShort, layout, monthName, relDay, range, spent } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { DayView, MonthView, Side, TaskRow, WeekView } from './Views.tsx';
 import { Editor } from './Editor.tsx';
@@ -181,7 +181,7 @@ function QuickAdd({ input, day, onMore }: { input: preact.RefObject<HTMLInputEle
 }
 function describe(p: TaskPatch, today: string, lists: string[]) {
   const time = (t?: string) => (t ? ` at ${clock(t)}` : '');
-  return [p.day ? `On ${relDay(p.day, today)}${time(p.time)}` : p.due ? '' : 'No date', p.due && `due ${relDay(p.due, today)}${time(p.dueTime)}`, p.mins && spent(p.mins), p.repeat && 'repeats', p.list !== undefined && lists[p.list], p.priority && 'important'].filter(Boolean).join(', ');
+  return [p.day ? `On ${relDay(p.day, today)}${p.time && p.mins ? `, ${range(p.time, p.mins)}` : time(p.time)}` : p.due ? '' : 'No date', p.due && `due ${relDay(p.due, today)}${time(p.dueTime)}`, p.mins && !p.time && spent(p.mins), p.repeat && 'repeats', p.list !== undefined && lists[p.list], p.priority && 'important'].filter(Boolean).join(', ');
 }
 
 function Toasts() {

@@ -4,7 +4,7 @@ import { addDays, addMonths, localTime, weekStartOf, weekday } from '../../share
 import type { Draft, Mode } from './App.tsx';
 import { addTask, editHabit, editTask, say, setDone } from './store.ts';
 import type { View } from './store.ts';
-import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, leftOver, monthName, relDay, spent } from './plan.ts';
+import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, leftOver, monthName, range, relDay, spent } from './plan.ts';
 import type { Item } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { Icon } from './Icon.tsx';
@@ -43,14 +43,14 @@ export function TaskRow({ s, item, open, date }: { s: View; item: Item; open: (t
       <button class="what" onClick={() => open(t)}>
         <span class="title">{t.priority > 0 && <b class="bang" aria-label="Important">!</b>}{t.title}</span>
         <span class="sub">
-          {time && <span class="time">{clock(time)}</span>}
+          {time && <span class="time">{kind === 'due' ? clock(time) : range(time, t.mins)}</span>}
           {date && t.day && kind !== 'due' && <span>{relDay(t.day, s.today)}</span>}
           {kind === 'due' && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />{date ? `due ${relDay(t.due, s.today)}${t.dueTime ? ' ' + clock(t.dueTime) : ''}` : 'due'}</span>}
           {showDue && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />due {relDay(t.due, s.today)}</span>}
           {kind === 'plan' && t.due && t.due === t.day && <span class={`flag ${late ? 'late' : ''}`}><Icon n="flag" />due</span>}
           {t.repeat && kind !== 'ghost' && <Icon n="repeat" />}
           {t.remind.length > 0 && !t.done && kind !== 'ghost' && <Icon n="bell" />}
-          {t.mins > 0 && kind !== 'due' && <span>{spent(t.mins)}</span>}
+          {t.mins > 0 && !time && kind !== 'due' && <span>{spent(t.mins)}</span>}
           {t.steps?.length > 0 && <span class="flag"><Icon n="list" />{t.steps.filter((x) => x.done).length}/{t.steps.length}</span>}
           {t.notes && <Icon n="note" />}
         </span>
@@ -177,7 +177,7 @@ function Slot({ s, item, start, end, col, of, from, open }: { s: View; item: Ite
     <div class={`slot ${mins < 25 ? 'tiny' : mins < 50 ? 'small' : ''} ${of > 1 ? 'shared' : ''} ${pull === null ? '' : 'pulling'}`}
       style={{ top: px(start - from * 60), height: `calc(${px(mins)} - 2px)`, left: `calc(${(col / of) * 100}% + 2px)`, width: `calc(${100 / of}% - 5px)` }}>
       <TaskRow s={s} item={item} open={open} />
-      {pull !== null && <span class="pull-time">{clock(toTime(Math.min(1439, start + pull)))}, {spent(pull)}</span>}
+      {pull !== null && <span class="pull-time">{range(toTime(start), pull)}</span>}
       {item.kind === 'plan' && <button class="grip" role="slider" aria-label={`Length of ${t.title}`} aria-valuemin={15} aria-valuemax={1440 - start} aria-valuenow={mins} aria-valuetext={spent(mins)} title="Drag to change how long it takes"
         onPointerDown={begin} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { const by = e.key === 'ArrowDown' ? 15 : e.key === 'ArrowUp' ? -15 : 0; if (by) { e.preventDefault(); e.stopPropagation(); set(Math.max(15, mins + by)); } }} />}
     </div>);

@@ -133,22 +133,25 @@ export function TimePick({ label, value, set, empty, now = '09:00', disabled }: 
     options={empty && value ? [{ value: '', label: 'No time' }, ...TIMES] : TIMES} read={(s) => (s ? typedTime(s) : empty ? '' : null)} />;
 }
 
-const LENGTHS = [5, 10, 15, 20, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360, 480];
-/** "45", "1h 15m", "1.5h", "1:30", or the time it ends, like "4:30pm". */
-function typedLength(s: string, start: string) {
-  s = s.toLowerCase().replace(/^(until|to|ends?)\s*/, '').trim();
-  let m = /^(\d{1,4})\s*(m|min|mins|minutes)?$/.exec(s), n = m ? +m[1] : 0;
-  if (!m && (m = /^(\d{1,2}(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\s*(?:(\d{1,2})\s*(?:m|min|mins|minutes)?)?$/.exec(s))) n = Math.round(+m[1] * 60) + +(m[2] || 0);
-  else if (!m && (m = /^(\d{1,2}):([0-5]\d)$/.exec(s)) && +m[1] < 13) n = +m[1] * 60 + +m[2];
-  else if (!m) { const end = start && typedTime(s); if (!end) return null; n = (inMinutes(end) - inMinutes(start) + 1440) % 1440; }
-  return n > 0 && n <= 1440 ? n : null;
+const until = (start: string, end: string) => (inMinutes(end) - inMinutes(start) + 1440) % 1440;
+/** Reads an end time as minutes after the start. "4" or "1:30" means the next one after the start; "1h 15m" or "45 min" work too. */
+function typedEnd(s: string, start: string) {
+  s = s.toLowerCase().replace(/^(until|to)\s*/, '').trim();
+  const long = /^(?:(\d{1,2}(?:\.\d+)?)\s*(?:h|hr|hrs|hours?))?\s*(?:(\d{1,4})\s*(?:m|min|mins|minutes))?$/.exec(s);
+  if (long && s) { const n = Math.round(+(long[1] || 0) * 60) + +(long[2] || 0); return n > 0 && n <= 1440 ? n : null; }
+  const end = typedTime(s);
+  if (!end) return null;
+  const n = until(start, end);
+  return (/[ap]|noon/.test(s) || inMinutes(end) >= 780 ? n : n % 720) || null;
 }
-export function LengthPick({ value, start, set }: { value: number; start: string; set: (m: number) => void }) {
-  const options = [...new Set([...LENGTHS, ...(value ? [value] : [])])].sort((a, b) => a - b).map((m) => ({ value: m, label: spent(m), note: start ? `ends ${clock(addClock(start, m))}` : undefined }));
-  const all = value ? [{ value: 0, label: 'Not set', note: undefined }, ...options] : options;
-  if (touch) return <Pick label="Duration" value={value} options={all} show={value ? undefined : 'Duration'} set={set} />;
-  return <Combo label="Duration" value={String(value)} text={value ? spent(value) : ''} empty="Duration" near={4} options={all.map((o) => ({ ...o, value: String(o.value) }))} set={(v) => set(+v)}
-    read={(s) => { const n = s ? typedLength(s, start) : 0; return n === null ? null : String(n); }} />;
+/** When something ends, kept as its length so moving the start moves the end along. */
+export function EndPick({ start, mins, set, disabled }: { start: string; mins: number; set: (mins: number) => void; disabled?: boolean }) {
+  const end = start && mins ? addClock(start, mins) : '';
+  if (touch) return <input class={`field ${end ? '' : 'unset'}`} type="time" aria-label="End time" disabled={disabled} value={end} onInput={(e) => set(e.currentTarget.value ? until(start, e.currentTarget.value) : 0)} />;
+  const steps = disabled ? [] : [...new Set([...Array.from({ length: 49 }, (_, i) => (i + 1) * 15 - (inMinutes(start) % 15)), ...(mins ? [mins] : [])])].sort((a, b) => a - b);
+  return <Combo label="End time" kind="times" value={String(mins)} text={end && clock(end)} empty="End" disabled={disabled} near={3} set={(v) => set(+v)}
+    options={[...(mins ? [{ value: '0', label: 'No end time' }] : []), ...steps.map((m) => ({ value: String(m), label: clock(addClock(start, m)), note: spent(m) }))]}
+    read={(s) => { const n = s ? typedEnd(s, start) : 0; return n === null ? null : String(n); }} />;
 }
 
 /** A date with the usual shortcuts and a small calendar. */

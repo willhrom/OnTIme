@@ -59,6 +59,8 @@ export function relDay(d: string, today: string) {
 }
 const tf = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 export const clock = (t: string) => tf.format(new Date(`2000-01-01T${t}:00Z`)).replace(':00', '').replace(/\s?([AP])M/, (_, x) => x.toLowerCase() + 'm');
+/** "11am to 12:30pm", or just the start when there is no length. */
+export const range = (time: string, mins: number) => { const n = (+time.slice(0, 2) * 60 + +time.slice(3) + mins) % 1440; return mins ? `${clock(time)} to ${clock(`${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`)}` : clock(time); };
 export const remindWords = (m: number, timed: boolean) =>
   m === 0 ? (timed ? 'At the time' : 'That morning') : m % 10080 === 0 ? `${m / 10080} ${m === 10080 ? 'week' : 'weeks'} before`
     : m % 1440 === 0 ? `${m / 1440} ${m === 1440 ? 'day' : 'days'} before` : m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'} before` : `${m} min before`;

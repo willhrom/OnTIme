@@ -4,9 +4,11 @@ import type { Repeat, Task, TaskPatch } from '../../shared/types.ts';
 import { dayDiff, localTime } from '../../shared/time.ts';
 import type { Draft } from './App.tsx';
 import { addTask, editTask, removeTask, useStore } from './store.ts';
-import { REPEATS, clock, remindWords, spent } from './plan.ts';
-import { DatePick, LengthPick, Pick, TimePick, addClock } from './Fields.tsx';
+import { REPEATS, remindWords, spent } from './plan.ts';
+import { DatePick, EndPick, Pick, TimePick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
+
+const minutesLeft = (t: string) => 1440 - +t.slice(0, 2) * 60 - +t.slice(3);
 
 /** Opens a dialog with its element, and closes it before it goes. Browsers hold on to dialogs that are removed while open. */
 export function useModal(ref: preact.RefObject<HTMLDialogElement | null>) {
@@ -57,11 +59,12 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
           onInput={(e) => up({ title: e.currentTarget.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter') save(e); }} />
         <div class="when">
           <DatePick label="Day" value={t.day} empty="No day" {...dates} set={(day) => (day ? date({ day }) : up({ day: '', time: '' }))} />
-          <TimePick label="Start time" value={t.time} empty="Time" now={soon} set={(time) => (time && !t.day ? date({ time, day: s.today }) : up({ time }))} />
-          <LengthPick value={t.mins} start={t.time} set={(mins) => up({ mins })} />
-          {t.time && t.mins > 0 && <p class="hint">{clock(t.time)} to {clock(addClock(t.time, t.mins))}</p>}
+          <TimePick label="Start time" value={t.time} empty="Start" now={soon} set={(time) => (time && !t.day ? date({ time, day: s.today }) : up({ time }))} />
+          <EndPick start={t.time} mins={t.mins} disabled={!t.time} set={(mins) => up({ mins })} />
+          {t.time && t.mins > 0 && <p class="hint">{spent(t.mins)}{minutesLeft(t.time) < t.mins ? ', ends the next day' : ''}</p>}
         </div>
         <div class="props">
+          {!t.time && <div><span>Takes</span><Pick plain label="How long it takes" value={t.mins} options={[...new Set([0, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240, t.mins])].sort((a, b) => a - b).map((m) => ({ value: m, label: m ? spent(m) : 'Not set' }))} set={(mins) => up({ mins })} /></div>}
           <div><span>Due</span><div>{t.due && <TimePick label="Due time" value={t.dueTime} empty="Time" now="17:00" set={(dueTime) => up({ dueTime })} />}
             <DatePick plain label="Due date" value={t.due} empty="None" {...dates} set={(due) => (due ? date({ due }) : up({ due: '', dueTime: '' }))} /></div></div>
           {dated && <>
