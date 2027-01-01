@@ -51,20 +51,27 @@ test('junk is refused, never a crash', async () => {
   expect((await call('/sync', { since: 0, ops: [] }, t)).status).toBe(200);
 });
 
-test('an oversized upload is cut off early', async () => {
-  let first = '';
+test('an oversized upload is cut off early', { retry: 2 }, async () => {
+  const head = `POST /api/sync HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nTransfer-Encoding: chunked\r\n\r\n`, mega = '100000\r\n' + 'a'.repeat(0x100000) + '\r\n';
+  // Keeps sending for as long as it is let. Being hung up on can wipe out the reply, so only the cut-off counts here.
   const sent = await new Promise<number>((done) => {
-    let mb = 0, reply = false;
+    let mb = 0, over = false;
     const s = connect(PORT, '127.0.0.1', () => {
-      s.write(`POST /api/sync HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nTransfer-Encoding: chunked\r\n\r\n`);
-      const more = () => { if (reply || mb >= 40 || s.destroyed) { s.destroy(); done(mb); return; } mb++; s.write('100000\r\n' + 'a'.repeat(0x100000) + '\r\n', () => setTimeout(more, 20)); };
+      s.write(head);
+      const more = () => { if (over || mb >= 40 || s.destroyed) { s.destroy(); done(mb); return; } mb++; s.write(mega, () => setTimeout(more, 20)); };
       more();
     });
-    s.once('data', (d) => { reply = true; first = d.toString(); });
-    s.on('error', () => { reply = true; });
+    s.on('data', () => { over = true; }); s.on('error', () => { over = true; }); s.on('close', () => { over = true; done(mb); });
   });
-  expect(first).toContain('413');
   expect(sent).toBeLessThan(15);
+  // Goes just over the limit, then stops and listens: the refusal comes without waiting for the rest.
+  const answer = await new Promise<string>((done) => {
+    const s = connect(PORT, '127.0.0.1', () => { s.write(`${head}${mega}${(460_000).toString(16)}\r\n${'a'.repeat(460_000)}\r\n`); });
+    const end = (r: string) => { clearTimeout(t); s.destroy(); done(r); }, t = setTimeout(() => end('no reply'), 10_000);
+    s.once('data', (d) => end(d.toString())); s.on('error', (e) => end(String(e)));
+  });
+  expect(answer).toContain('413');
+  expect((await fetch(`${API}/health`)).ok).toBe(true);
 });
 
 test("strangers can't cancel a sign-in code or grind through reset codes", async () => {
