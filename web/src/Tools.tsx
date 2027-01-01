@@ -4,6 +4,7 @@ import { addDays, weekStartOf } from '../../shared/time.ts';
 import { addHabit, demo, editHabit, pauseTimer, removeHabit, startTimer, stopTimer } from './store.ts';
 import type { View } from './store.ts';
 import { dateShort, dayName, dayNum, dayShort, spent, streak } from './plan.ts';
+import { Pick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 
 /** Milliseconds left, or null when nothing is running. Re-renders each second. */
@@ -64,11 +65,7 @@ function Focus({ s }: { s: View }) {
         <div class="go"><button class="solid" onClick={() => { wakeSound(); pauseTimer(); }}>{t!.left ? 'Resume' : 'Pause'}</button><button class="quiet" onClick={stopTimer}>{t!.rest ? 'End break' : 'Finish early'}</button></div>
       </> : <>
         <div class="picks">{[15, 25, 50, 90].map((m) => <button key={m} aria-pressed={mins === m} onClick={() => setMins(m)}>{m} min</button>)}</div>
-        <select aria-label="Task to focus on" value={s.byId[task] ? task : ''} onChange={(e) => setTask(e.currentTarget.value)}>
-          <option value="">No particular task</option>
-          {now.length > 0 && <optgroup label="Today">{now.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</optgroup>}
-          {rest.length > 0 && <optgroup label="Other tasks">{rest.slice(0, 100).map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</optgroup>}
-        </select>
+        <Pick label="Task to focus on" value={s.byId[task] ? task : ''} set={setTask} options={[{ value: '', label: 'No particular task' }, ...now.map((x) => ({ value: x.id, label: x.title, group: 'Today' })), ...rest.slice(0, 100).map((x) => ({ value: x.id, label: x.title, group: 'Other tasks' }))]} />
         <div class="go"><button class="solid" onClick={() => start(mins)}>Start focus</button><button class="quiet" onClick={() => start(5, true)}>Take a 5 min break</button></div>
       </>}
       <p class="hint">{thisWeek ? `${spent(s.settings.focus[s.today] || 0)} focused today, ${spent(thisWeek)} this week.` : 'Runs on all your devices, and tells you when time is up.'}</p>
@@ -77,7 +74,7 @@ function Focus({ s }: { s: View }) {
 }
 
 const GOALS = [[7, 'Every day'], [6, '6 times a week'], [5, '5 times a week'], [4, '4 times a week'], [3, '3 times a week'], [2, 'Twice a week'], [1, 'Once a week']] as const;
-const Goal = ({ value, set }: { value: number; set: (n: number) => void }) => <select aria-label="How often" value={value} onChange={(e) => set(+e.currentTarget.value)}>{GOALS.map(([n, w]) => <option key={n} value={n}>{w}</option>)}</select>;
+const Goal = ({ value, set }: { value: number; set: (n: number) => void }) => <Pick label="How often" value={value} set={set} options={GOALS.map(([value, label]) => ({ value, label }))} />;
 
 function HabitRow({ h, s, days }: { h: Habit; s: View; days: string[] }) {
   const [edit, setEdit] = useState(false), [name, setName] = useState(h.name), [goal, setGoal] = useState(h.goal), [list, setList] = useState(h.list);

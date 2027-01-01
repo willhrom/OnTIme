@@ -29,7 +29,7 @@ function readDate(s: string, today: string): string {
   const ahead = (want - weekday(today) + 7) % 7 || 7;
   return addDays(today, next && ahead < 7 ? ahead + (want > weekday(today) || want === 0 ? 7 : 0) : ahead);
 }
-function readTime(s: string): string {
+export function readTime(s: string): string {
   s = s.toLowerCase().replace(/^(at|by) /, '');
   if (s === 'noon') return '12:00';
   const m = /^(\d{1,2})(?::(\d\d))? ?([ap]m)?$/.exec(s)!;
