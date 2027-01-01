@@ -59,6 +59,12 @@ export function parseQuick(text: string, today: string, lists: string[]): TaskPa
       take('#(\\S+)', (m) => { const i = lists.findIndex((l) => l && l.toLowerCase().startsWith(m[2].toLowerCase())); return i >= 0 && set('list', i); }) ||
       take('every ?(day|weekday|week|month|year)', (m) => set('repeat', ({ day: 'daily', weekday: 'weekdays', week: 'weekly', month: 'monthly', year: 'yearly' } as Record<string, Repeat>)[m[2].toLowerCase()])) ||
       take(`(?:due|by) (${DATE})(?: (${TIME}))?`, (m) => { const d = readDate(m[2], today); if (!set('due', d)) return false; if (m[3]) out.dueTime = readTime(m[3]); return true; }) ||
+      take(`(?:from )?(${TIME}) ?(?:-|–|to|until) ?(${TIME})`, (m) => {
+        const a = readTime(m[2]), b = readTime(m[3]);
+        if (!a || !b || out.mins !== undefined || !set('time', a)) return false;
+        out.mins = (+b.slice(0, 2) * 60 + +b.slice(3) - +a.slice(0, 2) * 60 - +a.slice(3) + 1440) % 1440;
+        return true;
+      }) ||
       take(`(${DATE})(?: (${TIME}))?`, (m) => { const d = readDate(m[2], today); if (!set('day', d)) return false; if (m[3]) set('time', readTime(m[3])); return true; }) ||
       take(`(${TIME})(?=$)`, (m) => set('time', readTime(m[2])));
   }

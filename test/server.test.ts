@@ -81,10 +81,10 @@ test('sign-up, two-step sign-in and live sync between two devices', async () => 
   expect(seen.tasks.map((t: any) => t.title)).toEqual(['Book dentist']);
 
   // Edits to different fields from two devices both survive; a resent change is applied once.
-  await call('/sync', { since: 0, ops: [op('task-aaaa', { notes: 'bring card' })] }, phone);
+  await call('/sync', { since: 0, ops: [op('task-aaaa', { notes: 'bring card', color: 6, mins: 90 })] }, phone);
   await call('/sync', { since: 0, ops: [op('task-aaaa', { title: 'Book dentist for Sam' })] }, mac);
   const merged = (await call('/sync', { since: 0, ops: [o] }, phone)).data.tasks[0];
-  expect(merged).toMatchObject({ title: 'Book dentist for Sam', notes: 'bring card' });
+  expect(merged).toMatchObject({ title: 'Book dentist for Sam', notes: 'bring card', color: 6, mins: 90 });
 
   // Deletes reach the other device, and a late edit doesn't resurrect the task.
   const { rev } = (await call('/sync', { since: 0, ops: [op('task-aaaa', null)] }, phone)).data;

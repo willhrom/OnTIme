@@ -42,9 +42,10 @@ On each device, turn on **Settings > Notifications** and send yourself a test. O
 
 ## Handy to know
 
-- **Quick add** understands dates at the end of a task: `Send invoice tomorrow 3pm due fri #work !`, or `Write report tomorrow 9am for 1.5h`, or `Water plants every week`.
+- **Quick add** understands dates at the end of a task: `Send invoice tomorrow 3pm due fri #work !`, or `Write report tomorrow 9am for 1.5h`, or `Workshop friday 9am to 11:30am`, or `Water plants every week`.
 - **Shortcuts:** `/` search or run a command, `N` new task, `T` today, `D` `W` `M` day, week and month, `B` board, `F` focus, `I` insights, arrow keys to move back and forward.
-- **Time blocking:** give a task an estimate, then drag it onto the day's timeline. Click an empty time to add something there.
+- **Time blocking:** in the day and week views a task is as tall as the time it takes. Set its duration or end time in the task, or drag its lower edge. Drag a task to move it, or click an empty time to add one.
+- **Colors:** a task uses its list's color unless you pick another one for it.
 - **Notes:** plain text that saves as you type. **Make line a task** turns the line you're on into a task and reads any date in it. If two devices edit the same note at the same moment, the last one saved wins.
 - **Focus timer:** the server keeps time, so it shows on every device and notifies you even if you close the one you started it on. Minutes add up per task and per day.
 - **Calendar link:** turn it on in Settings, then add the address to Google, Apple or Outlook calendar. It's one-way, and calendar apps can take hours to show changes. Anyone with the link can see your open tasks. Turn it off to cancel it.

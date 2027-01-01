@@ -1,3 +1,4 @@
+import { COLORS } from '../../shared/types.ts';
 import type { Habit, Settings, Task } from '../../shared/types.ts';
 import { addDays, dayDiff, nextDate, weekStartOf } from '../../shared/time.ts';
 
@@ -40,6 +41,9 @@ export function streak(h: Habit, today: string, weekStart: Settings['weekStart']
   return n > 1 ? `${n} weeks in a row` : '';
 }
 export const spent = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
+
+/** The color class of a task: its own, or its list's. */
+export const ink = (t: Pick<Task, 'color' | 'list'>) => `l${t.color ? (t.color - 1) % COLORS.length : t.list % 5}`;
 
 // ---- wording ----
 const f = (o: Intl.DateTimeFormatOptions) => { const x = new Intl.DateTimeFormat(undefined, { ...o, timeZone: 'UTC' }); return (d: string) => x.format(new Date(d + 'T12:00:00Z')); };

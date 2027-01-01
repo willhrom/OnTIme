@@ -19,7 +19,7 @@ const TASK: Record<string, (v: unknown) => boolean> = {
   time: (v) => v === '' || isTime(v), dueTime: (v) => v === '' || isTime(v),
   priority: isInt(0, 1), list: isInt(0, 7),
   repeat: (v) => ['', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'].includes(v as string),
-  remind: isOffsets, steps: isSteps, mins: isInt(0, 1440), doing: isBool, monthDay: isInt(0, 31), done: isBool, doneAt: isInt(0, 1e14), created: isInt(0, 1e14),
+  remind: isOffsets, steps: isSteps, color: isInt(0, 30), mins: isInt(0, 1440), doing: isBool, monthDay: isInt(0, 31), done: isBool, doneAt: isInt(0, 1e14), created: isInt(0, 1e14),
 };
 const SETTINGS: Record<string, (v: unknown) => boolean> = {
   tz: (v) => typeof v === 'string' && v.length < 64 && validTz(v),

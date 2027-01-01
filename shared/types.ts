@@ -43,6 +43,9 @@ export function mergeHabit(id: string, old: Habit | undefined, patch: HabitPatch
   return next;
 }
 
+/** In the order of the --l0, --l1… colours. The first five belong to the lists. */
+export const COLORS = ['Blue', 'Orange', 'Teal', 'Purple', 'Pink', 'Green', 'Red', 'Gray', 'Gold'];
+
 export interface Task {
   id: string;
   title: string;
@@ -61,7 +64,9 @@ export interface Task {
   /** Minutes before the anchor (deadline if there is one, otherwise planned day). */
   remind: number[];
   steps: Step[];
-  /** Estimated minutes, or 0. */
+  /** 0 follows the list's colour; 1 and up pick one of COLORS. */
+  color: number;
+  /** How long it takes in minutes, or 0. */
   mins: number;
   /** In progress, for the board. */
   doing: boolean;
@@ -111,7 +116,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const EMPTY_TASK: Omit<Task, 'id'> = {
   title: '', notes: '', day: '', time: '', due: '', dueTime: '',
-  priority: 0, list: 0, repeat: '', remind: [], steps: [], mins: 0, doing: false, monthDay: 0, focus: 0, done: false, doneAt: 0, created: 0,
+  priority: 0, list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, monthDay: 0, focus: 0, done: false, doneAt: 0, created: 0,
 };
 
 export type TaskPatch = Partial<Omit<Task, 'id' | 'focus'>>;

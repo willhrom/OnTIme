@@ -1,11 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { EMPTY_TASK } from '../../shared/types.ts';
+import { COLORS, EMPTY_TASK } from '../../shared/types.ts';
 import type { Repeat, Task, TaskPatch } from '../../shared/types.ts';
 import { addDays, weekStartOf } from '../../shared/time.ts';
 import type { Draft } from './App.tsx';
 import { addTask, editTask, removeTask, useStore } from './store.ts';
 import { REPEATS, remindWords, spent } from './plan.ts';
 import { Icon } from './Icon.tsx';
+
+const inMinutes = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const clockAdd = (t: string, m: number) => { const n = (inMinutes(t) + m) % 1440; return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
+/** An end before the start means it runs past midnight. */
+const minutesBetween = (a: string, b: string) => (inMinutes(b) - inMinutes(a) + 1440) % 1440 || 0;
 
 /** Opens a dialog with its element, and closes it before it goes. Browsers hold on to dialogs that are removed while open. */
 export function useModal(ref: preact.RefObject<HTMLDialogElement | null>) {
@@ -65,8 +70,9 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
           <div class="picks">{([['Today', s.today], ['Tomorrow', addDays(s.today, 1)], ['Next week', nextWeek], ['No day', '']] as const).map(([n, d]) =>
             <button type="button" key={n} aria-pressed={t.day === d} onClick={() => (d ? date({ day: d }) : up({ day: '', time: '' }))}>{n}</button>)}</div>
         </fieldset>
-        <div class="pair even"><label class="stack">Estimate<select value={t.mins} onChange={(e) => up({ mins: +e.currentTarget.value })}>{[...new Set([0, 15, 30, 45, 60, 90, 120, 180, 240, 480, t.mins])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m ? spent(m) : 'None'}</option>)}</select></label>
-          <label class="stack">Status<select value={t.done ? 2 : t.doing ? 1 : 0} disabled={t.done} onChange={(e) => up({ doing: e.currentTarget.value === '1' })}><option value={0}>To do</option><option value={1}>Doing</option>{t.done && <option value={2}>Done</option>}</select></label></div>
+        <div class="pair even"><label class="stack">Duration<select value={t.mins} onChange={(e) => up({ mins: +e.currentTarget.value })}>{[...new Set([0, 5, 10, 15, 20, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360, 480, t.mins])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m ? spent(m) : 'Not set'}</option>)}</select></label>
+          <label class="stack">Ends<input type="time" value={t.time && t.mins ? clockAdd(t.time, t.mins) : ''} disabled={!t.day || !t.time} onChange={(e) => { const end = e.currentTarget.value; if (end) up({ mins: minutesBetween(t.time, end) }); }} /></label></div>
+        <label class="row">Status<select value={t.done ? 2 : t.doing ? 1 : 0} disabled={t.done} onChange={(e) => up({ doing: e.currentTarget.value === '1' })}><option value={0}>To do</option><option value={1}>Doing</option>{t.done && <option value={2}>Done</option>}</select></label>
         <fieldset><legend>Due</legend>
           <div class="pair"><input type="date" aria-label="Due date" value={t.due} onInput={(e) => date({ due: e.currentTarget.value })} />
             <input type="time" aria-label="Due time" value={t.dueTime} disabled={!t.due} onInput={(e) => up({ dueTime: e.currentTarget.value })} /></div>
@@ -79,6 +85,10 @@ export function Editor({ draft, close, focus }: { draft: Draft; close: () => voi
           <label class="row">Repeat<select value={t.repeat} onChange={(e) => up({ repeat: e.currentTarget.value as Repeat })}>{Object.entries(REPEATS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         </> : <p class="hint">Pick a day or due date to add reminders or repeat this task.</p>}
         <fieldset><legend>List</legend><div class="picks">{s.settings.lists.slice(0, 5).map((l, i) => l && <button type="button" key={i} class={`pen l${i}`} aria-pressed={t.list === i} onClick={() => up({ list: i })}>{l}</button>)}</div></fieldset>
+        <fieldset><legend>Color</legend><div class="swatches" role="radiogroup" aria-label="Color">
+          <button type="button" role="radio" aria-checked={!t.color} class={`from-list l${t.list % 5}`} onClick={() => up({ color: 0 })}>Same as list</button>
+          {COLORS.map((name, i) => <button type="button" key={name} role="radio" aria-checked={t.color === i + 1} aria-label={name} title={name} class={`l${i}`} onClick={() => up({ color: i + 1 })}><Icon n="tick" /></button>)}
+        </div></fieldset>
         <label class="row">Important<input type="checkbox" class="switch" checked={t.priority > 0} onChange={(e) => up({ priority: e.currentTarget.checked ? 1 : 0 })} /></label>
         <label class="stack">Notes<textarea rows={4} maxLength={10000} value={t.notes} onInput={(e) => up({ notes: e.currentTarget.value })} /></label>
         {!isNew && !t.done && <div class="row"><span>Focus{(s.byId[draft.id!]?.focus ?? 0) > 0 && <small>{spent(s.byId[draft.id!].focus)} so far</small>}</span><span class="picks"><button type="button" disabled={!!s.settings.timer} onClick={() => { save(); focus(draft.id!); }}>Start 25 minutes</button></span></div>}

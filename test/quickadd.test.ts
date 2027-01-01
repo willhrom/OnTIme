@@ -17,6 +17,7 @@ test('quick add', () => {
   expect(p('Read chapter 12')).toEqual({ title: 'Read chapter 12' });
   expect(p('Buy 2 march 40')).toEqual({ title: 'Buy 2 march 40' });
   expect(p('Write report tomorrow 9am for 1.5h')).toEqual({ title: 'Write report', day: '2027-01-01', time: '09:00', mins: 90 });
+  expect(p('Workshop tomorrow 9am to 11:30am')).toEqual({ title: 'Workshop', day: '2027-01-01', time: '09:00', mins: 150 });
   expect(p('Shop for 2 people')).toEqual({ title: 'Shop for 2 people' });
   expect(p('Fix #42')).toEqual({ title: 'Fix #42' });
 });

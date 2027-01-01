@@ -4,7 +4,7 @@ import { addDays, addMonths, localTime, weekStartOf, weekday } from '../../share
 import type { Draft, Mode } from './App.tsx';
 import { addTask, editHabit, editTask, say, setDone } from './store.ts';
 import type { View } from './store.ts';
-import { clock, dateShort, dayName, dayNum, dayShort, isLate, layout, leftOver, monthName, relDay, spent } from './plan.ts';
+import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, leftOver, monthName, relDay, spent } from './plan.ts';
 import type { Item } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { Icon } from './Icon.tsx';
@@ -12,6 +12,11 @@ import { Icon } from './Icon.tsx';
 interface Common { s: View; open: (t: Task) => void; place: (id: string, day: string, time?: string) => void; go: (m: Mode, date?: string) => void; create: (d: Draft) => void }
 
 const tone = (d: string) => (weekday(d) === 0 ? 'sun' : weekday(d) === 6 ? 'sat' : '');
+
+/** Height of one minute on the time grid. */
+const PX = 64 / 60, px = (minutes: number) => `${minutes * PX}px`;
+/** How far down a block it was picked up, in minutes, so it lands where it looks like it will. */
+let grabbed = 0;
 
 /** Lets a day accept a dragged task. */
 function drop(place: Common['place'], day: string) {
@@ -28,8 +33,11 @@ export function TaskRow({ s, item, open, date }: { s: View; item: Item; open: (t
   const late = isLate(t, s.today);
   const showDue = t.due && kind !== 'due' && t.due !== t.day;
   return (
-    <div class={`task ${kind} ${t.done ? 'done' : ''} l${t.list % 5}`} draggable={kind !== 'ghost'}
-      onDragStart={(e) => { e.dataTransfer!.setData('text/ontime', t.id); e.dataTransfer!.effectAllowed = 'move'; }}>
+    <div class={`task ${kind} ${t.done ? 'done' : ''} ${ink(t)}`} draggable={kind !== 'ghost'}
+      onDragStart={(e) => {
+        e.dataTransfer!.setData('text/ontime', t.id); e.dataTransfer!.effectAllowed = 'move';
+        const slot = e.currentTarget.closest('.slot'); grabbed = slot ? (e.clientY - slot.getBoundingClientRect().top) / PX : 0;
+      }}>
       {kind === 'ghost' ? <span class="tick" aria-hidden="true"><Icon n="repeat" /></span>
         : <button class="tick" role="checkbox" aria-checked={t.done} aria-label={`Done: ${t.title}`} onClick={() => setDone(t, !t.done)}><Icon n="tick" /></button>}
       <button class="what" onClick={() => open(t)}>
@@ -65,24 +73,46 @@ function AddLine({ s, day, time = '' }: { s: View; day: string; time?: string })
 /** Estimated minutes still to do. */
 const load = (items: Item[]) => items.reduce((n, i) => n + (i.kind === 'plan' && !i.task.done ? i.task.mins || 0 : 0), 0);
 
-export function WeekView({ s, days, open, place, go }: Common & { start: string; days: Map<string, Item[]> }) {
-  const box = useRef<HTMLDivElement>(null);
-  const first = [...days.keys()][0];
-  // On a phone the week is one long list, so start at today.
-  useEffect(() => { if (innerWidth < 760) box.current?.querySelector('.today')?.scrollIntoView({ block: 'start' }); }, [first]);
+/** True on phones, and keeps up when the window changes. */
+function useNarrow() {
+  const [q] = useState(() => matchMedia('(max-width: 760px)')), [narrow, set] = useState(q.matches);
+  useEffect(() => { const f = () => set(q.matches); q.addEventListener('change', f); return () => q.removeEventListener('change', f); }, []);
+  return narrow;
+}
+
+export function WeekView({ s, days, open, place, go, create }: Common & { start: string; days: Map<string, Item[]> }) {
+  const box = useRef<HTMLDivElement>(null), narrow = useNarrow(), now = useNow(s);
+  const all = [...days], first = all[0][0], hasToday = days.has(s.today);
+  const span = hoursFor(all.flatMap(([, items]) => items), hasToday ? now : '');
+  useEffect(() => {
+    // A phone shows the week as one list, so start at today. The grid starts near the current time.
+    if (narrow) box.current?.querySelector('.today')?.scrollIntoView({ block: 'start' });
+    else if (hasToday && box.current) box.current.scrollTop = Math.max(0, toMin(now) - span.from * 60 - 120) * PX;
+  }, [first, narrow]);
+  const head = (d: string, items: Item[]) => (
+    <button class="date" onClick={() => go('day', d)} aria-label={`Open ${dayName(d)} ${dateShort(d)}`}>
+      <span class="num">{dayNum(d)}</span><span class="name">{dayShort(d)}</span>{load(items) > 0 && <span class="load">{spent(load(items))}</span>}
+    </button>);
+  const look = (d: string) => `${tone(d)} ${d === s.today ? 'today' : ''} ${d < s.today ? 'past' : ''}`;
+  if (narrow) return (
+    <div class="week" ref={box}>{all.map(([d, items]) => (
+      <section key={d} class={`col ${look(d)}`} {...drop(place, d)}>{head(d, items)}
+        <div class="lines">
+          {items.map((i) => <div class="sized" key={i.task.id + i.kind} style={i.time && i.kind !== 'due' && i.task.mins > 30 ? { minHeight: `${Math.min(i.task.mins, 480) * 0.9}px` } : undefined}><TaskRow s={s} item={i} open={open} /></div>)}
+          <AddLine s={s} day={d} />
+        </div></section>))}</div>);
   return (
     <div class="week" ref={box}>
-      {[...days].map(([d, items]) => (
-        <section key={d} class={`col ${tone(d)} ${d === s.today ? 'today' : ''} ${d < s.today ? 'past' : ''}`} {...drop(place, d)}>
-          <button class="date" onClick={() => go('day', d)} aria-label={`Open ${dayName(d)} ${dateShort(d)}`}>
-            <span class="num">{dayNum(d)}</span><span class="name">{dayShort(d)}</span>{load(items) > 0 && <span class="load">{spent(load(items))}</span>}
-          </button>
-          <div class="lines">
-            {items.map((i) => <TaskRow key={i.task.id + i.kind} s={s} item={i} open={open} />)}
-            <AddLine s={s} day={d} />
-          </div>
-        </section>
-      ))}
+      <div class="week-top">
+        <span />{all.map(([d, items]) => <div key={d} class={`col ${look(d)}`}>{head(d, items)}</div>)}
+        <span class="any-label">Any time</span>
+        {all.map(([d, items]) => <div key={d} class={`col any ${look(d)}`} {...drop((id, day) => place(id, day, ''), d)}>
+          {items.filter((i) => !i.time).map((i) => <TaskRow key={i.task.id + i.kind} s={s} item={i} open={open} />)}<AddLine s={s} day={d} /></div>)}
+      </div>
+      <div class="grid weekgrid" style={{ height: px((span.to - span.from) * 60) }}>
+        <Hours span={span} />
+        {all.map(([d, items]) => <GridDay key={d} s={s} date={d} span={span} now={now} items={items.filter((i) => i.time)} open={open} place={place} create={create} />)}
+      </div>
     </div>
   );
 }
@@ -92,7 +122,7 @@ const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${
 
 /** Puts overlapping blocks side by side. */
 function columns(items: Item[]) {
-  const blocks = items.map((item) => { const start = toMin(item.time); return { item, start, end: start + Math.max(30, item.kind === 'due' ? 30 : item.task.mins || 30), col: 0, of: 1 }; }).sort((a, b) => a.start - b.start || b.end - a.end);
+  const blocks = items.map((item) => { const start = toMin(item.time); return { item, start, end: Math.min(1440, start + Math.max(15, item.kind === 'due' ? 30 : item.task.mins || 30)), col: 0, of: 1 }; }).sort((a, b) => a.start - b.start || b.end - a.end);
   for (let i = 0; i < blocks.length;) {
     const group = [blocks[i]], ends = [blocks[i].end];
     let until = blocks[i].end, j = i + 1;
@@ -106,28 +136,81 @@ function columns(items: Item[]) {
   return blocks;
 }
 
-function TimeGrid({ s, date, items, open, place, create }: Pick<Common, 's' | 'open' | 'place' | 'create'> & { date: string; items: Item[] }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [now, setNow] = useState(localTime(Date.now(), s.settings.tz)), [ghost, setGhost] = useState<number | null>(null);
+interface Span { from: number; to: number }
+/** The hours to show: 7am to 9pm, stretched to fit early or late tasks and the current time. */
+function hoursFor(items: Item[], now: string): Span {
+  const blocks = columns(items.filter((i) => i.time)), hour = now ? +now.slice(0, 2) : -1;
+  return {
+    from: Math.min(7, ...blocks.map((b) => Math.floor(b.start / 60)), hour < 0 ? 24 : hour),
+    to: Math.min(24, Math.max(21, ...blocks.map((b) => Math.ceil(b.end / 60)), hour + 1)),
+  };
+}
+function useNow(s: View) {
+  const [now, setNow] = useState(localTime(Date.now(), s.settings.tz));
   useEffect(() => { const t = setInterval(() => setNow(localTime(Date.now(), s.settings.tz)), 30000); return () => clearInterval(t); }, [s.settings.tz]);
-  // Open the day where you are in it.
-  useEffect(() => { const p = box.current?.closest('.grid-scroll'); if (p && date === s.today && innerWidth > 760) p.scrollTop = Math.max(0, toMin(now) - from * 60 - 180) * PX; }, [date]);
-  const blocks = columns(items), PX = 56 / 60, px = (minutes: number) => `${minutes * PX}px`;
-  const from = Math.min(7, ...blocks.map((b) => Math.floor(b.start / 60)), date === s.today ? +now.slice(0, 2) : 24), to = Math.min(24, Math.max(21, ...blocks.map((b) => Math.ceil(b.end / 60)), date === s.today ? +now.slice(0, 2) + 1 : 0));
-  const at = (e: MouseEvent) => Math.max(from * 60, Math.min(to * 60 - 15, from * 60 + Math.floor((e.clientY - box.current!.getBoundingClientRect().top) / PX / 15) * 15));
-  const add = (m: number) => create({ title: '', day: date, time: toTime(m), mins: 30, remind: s.settings.defaultRemind });
+  return now;
+}
+const Hours = ({ span, add }: { span: Span; add?: (m: number) => void }) => (
+  <div class="grid-hours">{Array.from({ length: span.to - span.from }, (_, i) => {
+    const m = (span.from + i) * 60, name = clock(toTime(m));
+    return add ? <button key={m} style={{ top: px(i * 60) }} onClick={() => add(m)} aria-label={`Add a task at ${name}`}>{name}</button> : <span key={m} style={{ top: px(i * 60) }}>{name}</span>;
+  })}</div>);
+
+/** A block as tall as the task is long. Drag its lower edge to change that. */
+function Slot({ s, item, start, end, col, of, from, open }: { s: View; item: Item; start: number; end: number; col: number; of: number; from: number; open: (t: Task) => void }) {
+  const [pull, setPull] = useState<number | null>(null);
+  const t = item.task, mins = pull ?? end - start, set = (m: number) => editTask(t.id, { mins: Math.max(5, Math.min(1440 - start, m)) });
+  const begin = (e: PointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    const grip = e.currentTarget as HTMLElement, y = e.clientY;
+    const length = (v: PointerEvent) => Math.max(15, Math.min(1440 - start, Math.round((end - start + (v.clientY - y) / PX) / 15) * 15));
+    const move = (v: PointerEvent) => setPull(length(v));
+    const stop = (v: PointerEvent) => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', stop); grip.removeEventListener('pointercancel', stop);
+      if (v.type === 'pointerup' && length(v) !== end - start) set(length(v));
+      setPull(null);
+    };
+    grip.setPointerCapture(e.pointerId);
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', stop); grip.addEventListener('pointercancel', stop);
+  };
   return (
-    <div class="grid" style={{ height: px((to - from) * 60) }}>
-      <div class="grid-hours">{Array.from({ length: to - from }, (_, i) => <button key={i} style={{ top: px(i * 60) }} onClick={() => add((from + i) * 60)} aria-label={`Add a task at ${clock(toTime((from + i) * 60))}`}>{clock(toTime((from + i) * 60))}</button>)}</div>
-      <div class="grid-body" ref={box} onClick={(e) => { if (e.target === box.current) add(at(e)); }}
-        onDragOver={(e) => { if (e.dataTransfer?.types.includes('text/ontime')) { e.preventDefault(); e.stopPropagation(); setGhost(at(e)); } }} onDragLeave={(e) => { if (!box.current!.contains(e.relatedTarget as Node)) setGhost(null); }}
-        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setGhost(null); const id = e.dataTransfer?.getData('text/ontime'); if (id) place(id, date, toTime(at(e))); }}>
-        {Array.from({ length: to - from }, (_, i) => <i key={i} style={{ top: px(i * 60) }} />)}
-        {ghost !== null && <div class="grid-ghost" style={{ top: px(ghost - from * 60) }}>{clock(toTime(ghost))}</div>}
-        {blocks.map(({ item, start, end, col, of }) => (
-          <div key={item.task.id + item.kind} class={`slot ${end - start < 60 ? 'small' : ''}`} style={{ top: px(start - from * 60), height: `calc(${px(end - start)} - 3px)`, left: `calc(${(col / of) * 100}% + 2px)`, width: `calc(${100 / of}% - 6px)` }}><TaskRow s={s} item={item} open={open} /></div>))}
-        {date === s.today && <div class="now-line" style={{ top: px(toMin(now) - from * 60) }} />}
-      </div>
+    <div class={`slot ${mins < 25 ? 'tiny' : mins < 50 ? 'small' : ''} ${of > 1 ? 'shared' : ''} ${pull === null ? '' : 'pulling'}`}
+      style={{ top: px(start - from * 60), height: `calc(${px(mins)} - 2px)`, left: `calc(${(col / of) * 100}% + 2px)`, width: `calc(${100 / of}% - 5px)` }}>
+      <TaskRow s={s} item={item} open={open} />
+      {pull !== null && <span class="pull-time">{clock(toTime(Math.min(1439, start + pull)))}, {spent(pull)}</span>}
+      {item.kind === 'plan' && <button class="grip" role="slider" aria-label={`Length of ${t.title}`} aria-valuemin={15} aria-valuemax={1440 - start} aria-valuenow={mins} aria-valuetext={spent(mins)} title="Drag to change how long it takes"
+        onPointerDown={begin} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { const by = e.key === 'ArrowDown' ? 15 : e.key === 'ArrowUp' ? -15 : 0; if (by) { e.preventDefault(); e.stopPropagation(); set(Math.max(15, mins + by)); } }} />}
+    </div>);
+}
+
+/** One day of the time grid. */
+function GridDay({ s, date, items, span, now, open, place, create }: Pick<Common, 's' | 'open' | 'place' | 'create'> & { date: string; items: Item[]; span: Span; now: string }) {
+  const box = useRef<HTMLDivElement>(null), [ghost, setGhost] = useState<number | null>(null);
+  const { from, to } = span;
+  const at = (e: MouseEvent, lift = 0) => {
+    const m = from * 60 + (e.clientY - box.current!.getBoundingClientRect().top) / PX - lift;
+    return Math.max(from * 60, Math.min(to * 60 - 15, (lift ? Math.round(m / 15) : Math.floor(m / 15)) * 15));
+  };
+  return (
+    <div class={`grid-body ${date === s.today ? 'today' : ''} ${tone(date)}`} ref={box} onClick={(e) => { if (e.target === box.current) create({ title: '', day: date, time: toTime(at(e)), mins: 30, remind: s.settings.defaultRemind }); }}
+      onDragOver={(e) => { if (e.dataTransfer?.types.includes('text/ontime')) { e.preventDefault(); e.stopPropagation(); setGhost(at(e, grabbed)); } }} onDragLeave={(e) => { if (!box.current!.contains(e.relatedTarget as Node)) setGhost(null); }}
+      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setGhost(null); const id = e.dataTransfer?.getData('text/ontime'); if (id) place(id, date, toTime(at(e, grabbed))); }}>
+      {Array.from({ length: to - from }, (_, i) => <i key={i} style={{ top: px(i * 60) }} />)}
+      {ghost !== null && <div class="grid-ghost" style={{ top: px(ghost - from * 60) }}>{clock(toTime(ghost))}</div>}
+      {columns(items).map((b) => <Slot key={b.item.task.id + b.item.kind} s={s} {...b} from={from} open={open} />)}
+      {date === s.today && <div class="now-line" style={{ top: px(toMin(now) - from * 60) }} />}
+    </div>
+  );
+}
+
+function TimeGrid(p: Pick<Common, 's' | 'open' | 'place' | 'create'> & { date: string; items: Item[] }) {
+  const box = useRef<HTMLDivElement>(null), now = useNow(p.s), today = p.date === p.s.today, span = hoursFor(p.items, today ? now : '');
+  // Open the day where you are in it.
+  useEffect(() => { const el = box.current?.closest('.grid-scroll'); if (el && today && innerWidth > 760) el.scrollTop = Math.max(0, toMin(now) - span.from * 60 - 180) * PX; }, [p.date]);
+  return (
+    <div class="grid" ref={box} style={{ height: px((span.to - span.from) * 60) }}>
+      <Hours span={span} add={(m) => p.create({ title: '', day: p.date, time: toTime(m), mins: 30, remind: p.s.settings.defaultRemind })} />
+      <GridDay {...p} span={span} now={now} />
     </div>
   );
 }
@@ -175,7 +258,7 @@ export function MonthView({ s, date, open, place, go }: Common & { date: string 
             <button class="num" onClick={() => go(innerWidth < 760 ? 'month' : 'day', d)} aria-label={`${dayName(d)} ${dateShort(d)}, ${items.length} tasks`}>{dayNum(d)}</button>
             <div class="chips">
               {items.slice(0, items.length > 4 ? 3 : 4).map((i) => <button key={i.task.id + i.kind} draggable={i.kind !== 'ghost'} onDragStart={(e) => e.dataTransfer!.setData('text/ontime', i.task.id)}
-                class={`chip ${i.kind} l${i.task.list % 5} ${i.task.done ? 'done' : ''}`} onClick={() => open(i.task)}>{i.kind === 'due' && <Icon n="flag" />}{i.time && <span>{clock(i.time)}</span>}{i.task.title}</button>)}
+                class={`chip ${i.kind} ${ink(i.task)} ${i.task.done ? 'done' : ''}`} onClick={() => open(i.task)}>{i.kind === 'due' && <Icon n="flag" />}{i.time && <span>{clock(i.time)}</span>}{i.task.title}</button>)}
               {items.length > 4 && <button class="more" onClick={() => go('day', d)}>{items.length - 3} more</button>}
             </div>
           </div>))}
