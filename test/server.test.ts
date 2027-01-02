@@ -127,9 +127,9 @@ test('reminders fire on time by email and to open apps, and codes cannot be gues
   const socket = await live(cat);
   const { lastNotice } = (await call('/sync', { since: 0, ops: [] }, cat)).data;
   const at = new Date(Math.ceil((Date.now() + 5000) / 60000) * 60000);
-  const day = at.toISOString().slice(0, 10), time = at.toISOString().slice(11, 16);
+  const day = at.toISOString().slice(0, 10), time = at.toISOString().slice(11, 16), start = new Date(at.getTime() + 5 * 60000).toISOString().slice(11, 16);
   await call('/sync', { since: 0, ops: [
-    op('task-rent', { title: 'Pay rent', due: day, dueTime: time, remind: [0] }),
+    op('task-rent', { title: 'Pay rent', due: day, dueTime: start, remind: [5] }),
     op('task-done', { title: 'Already done', due: day, dueTime: time, remind: [0], done: true }),
     { id: 'op-settings', kind: 'settings', patch: { digest: true, digestTime: time } },
   ] }, cat);

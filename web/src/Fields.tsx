@@ -40,7 +40,7 @@ function Menu({ close, children, kind = '', ...rest }: { close: () => void; chil
   return <div ref={ref} class={`menu ${kind}`} onMouseDown={hold} {...rest}>{children}</div>;
 }
 
-export interface Option<T> { value: T; label: string; note?: string; dot?: string; group?: string }
+export interface Option<T> { value: T; label: string; note?: string; /** Closes the menu even when several can be ticked. */ closes?: boolean; dot?: string; group?: string }
 
 /** A dropdown. Long lists get a search box. With `many`, each choice is a tick and the menu stays open. */
 export function Pick<T extends string | number>({ label, value, options, set, many, show, disabled, plain }: {
@@ -54,7 +54,7 @@ export function Pick<T extends string | number>({ label, value, options, set, ma
   const now = options.find((o) => has(o.value));
   const show_ = () => { setFind(''); setAt(Math.max(0, options.findIndex((o) => has(o.value)))); setOpen(true); };
   const close = (back = true) => { setOpen(false); if (back) trigger.current?.focus(); };
-  const choose = (o?: Option<T>) => { if (!o) return; set(o.value); if (!many) close(); };
+  const choose = (o?: Option<T>) => { if (!o) return; set(o.value); if (!many || o.closes) close(); };
   useEffect(() => { if (open) list.current?.querySelector(`#${id}-${at}`)?.scrollIntoView({ block: 'nearest' }); }, [at, open]);
   const key = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;

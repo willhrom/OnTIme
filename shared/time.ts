@@ -74,8 +74,11 @@ export function validTz(tz: string) {
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
 }
 
+export const startsWhenDue = (t: Pick<Task, 'day' | 'time' | 'due' | 'dueTime'>) => !!t.due && t.due === t.day && !!t.time && !t.dueTime;
 /** What reminders count back from. */
 export function anchor(t: Pick<Task, 'day' | 'time' | 'due' | 'dueTime'>, s: Pick<Settings, 'tz' | 'morning'>) {
+  // Starts at a set time on the day it is due: what matters is when it starts.
+  if (startsWhenDue(t)) return { at: zoned(t.day, t.time, s.tz), kind: 'day' as const };
   if (t.due) return { at: zoned(t.due, t.dueTime || s.morning, s.tz), kind: 'due' as const };
   if (t.day) return { at: zoned(t.day, t.time || s.morning, s.tz), kind: 'day' as const };
   return null;

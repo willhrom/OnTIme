@@ -70,9 +70,16 @@ const tf = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digi
 export const clock = (t: string) => tf.format(new Date(`2000-01-01T${t}:00Z`)).replace(':00', '').replace(/\s?([AP])M/, (_, x) => x.toLowerCase() + 'm');
 /** "11am to 12:30pm", or just the start when there is no length. */
 export const range = (time: string, mins: number) => { const n = (+time.slice(0, 2) * 60 + +time.slice(3) + mins) % 1440; return mins ? `${clock(time)} to ${clock(`${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`)}` : clock(time); };
-export const remindWords = (m: number, timed: boolean) =>
-  m === 0 ? (timed ? 'At the time' : 'That morning') : m % 10080 === 0 ? `${m / 10080} ${m === 10080 ? 'week' : 'weeks'} before`
-    : m % 1440 === 0 ? `${m / 1440} ${m === 1440 ? 'day' : 'days'} before` : m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'} before` : `${m} min before`;
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+export function remindWords(m: number, timed: boolean): string {
+  if (!m) return timed ? 'When it starts' : 'That morning';
+  if (m % 10080 === 0) return `${many(m / 10080, 'week')} before`;
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), min = m % 60;
+  return [d && many(d, 'day'), h && (d || min ? `${h} h` : many(h, 'hour')), min && `${min} min`].filter(Boolean).join(' ') + ' before';
+}
+/** The reminders offered, in minutes before. All-day items count from the morning, so only whole days make sense for them. */
+export const REMIND = { timed: [0, 5, 10, 15, 30, 45, 60, 120, 180, 1440, 2880, 4320, 10080, 20160], allDay: [0, 1440, 2880, 4320, 7200, 10080, 20160, 43200] };
+export const REMIND_MOST = 60 * 24 * 60;
 export const REPEATS = { '': 'Never', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' } as const;
 
 // ---- maps ----

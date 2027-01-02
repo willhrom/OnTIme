@@ -7,6 +7,7 @@ import type { View } from './store.ts';
 import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, load, monthName, range, relDay, spent } from './plan.ts';
 import type { Item } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
+import { Pick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 
 interface Common { s: View; open: (t: Task) => void; place: (id: string, day: string, time?: string) => void; go: (m: Mode, date?: string) => void; create: (d: Draft) => void }
@@ -81,25 +82,32 @@ function useNarrow() {
   return narrow;
 }
 
+/** How many days of the week a phone shows at once, remembered on that phone. */
+const ACROSS = [{ value: 7, label: 'Whole week' }, { value: 5, label: '5 days' }, { value: 3, label: '3 days' }];
+function useAcross() {
+  const [n, set] = useState(() => { try { const v = +localStorage.getItem('ontime.across')!; return ACROSS.some((o) => o.value === v) ? v : 7; } catch { return 7; } });
+  return [n, (v: number) => { set(v); try { localStorage.setItem('ontime.across', String(v)); } catch { /* lasts until the app closes */ } }] as const;
+}
+
 export function WeekView({ s, days, open, place, go, create }: Common & { start: string; days: Map<string, Item[]> }) {
-  const box = useRef<HTMLDivElement>(null), narrow = useNarrow(), now = useNow(s);
+  const box = useRef<HTMLDivElement>(null), narrow = useNarrow(), now = useNow(s), [across, setAcross] = useAcross();
   const all = [...days], first = all[0][0], hasToday = days.has(s.today);
   const span = hoursFor(all.flatMap(([, items]) => items), hasToday ? now : '');
   useEffect(() => {
     const el = box.current!;
     if (hasToday) el.scrollTop = Math.max(0, toMin(now) - span.from * 60 - 120) * PX;
-    // A phone fits three days at a time, so it starts at today and swipes sideways.
+    // With fewer than seven days in view, a phone starts at today and swipes sideways.
     if (narrow) { const col = el.querySelector<HTMLElement>('.week-top .today'); el.scrollLeft = col ? col.offsetLeft - el.querySelector<HTMLElement>('.week-top > span')!.offsetWidth : 0; }
-  }, [first, narrow]);
+  }, [first, narrow, across]);
   const head = (d: string, items: Item[]) => (
     <button class="date" onClick={() => go('day', d)} aria-label={`Open ${dayName(d)} ${dateShort(d)}`}>
       <span class="num">{dayNum(d)}</span><span class="name">{dayShort(d)}</span>{load(items) > 0 && <span class="load">{spent(load(items))}</span>}
     </button>);
   const look = (d: string) => `${tone(d)} ${d === s.today ? 'today' : ''} ${d < s.today ? 'past' : ''}`;
   return (
-    <div class="week" ref={box}>
+    <div class={`week ${narrow ? `across-${across} ${across > 3 ? 'dense' : ''}` : ''}`} ref={box}>
       <div class="week-top">
-        <span />{all.map(([d, items]) => <div key={d} class={`col ${look(d)}`}>{head(d, items)}</div>)}
+        <span>{narrow && <Pick plain label="Days shown at once" value={across} show={`${across} days`} options={ACROSS} set={setAcross} />}</span>{all.map(([d, items]) => <div key={d} class={`col ${look(d)}`}>{head(d, items)}</div>)}
         <span class="any-label">Any time</span>
         {all.map(([d, items]) => <div key={d} class={`col any ${look(d)}`} {...drop((id, day) => place(id, day, ''), d)}>
           {items.filter((i) => !i.time).map((i) => <TaskRow key={i.task.id + i.kind} s={s} item={i} open={open} />)}<AddLine s={s} day={d} /></div>)}

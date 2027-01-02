@@ -9,7 +9,7 @@ import { Pick, TimePick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 import { autostart, checkUpdate, desktop, ios, notifyOff, notifyOn, notifyState, testNotify } from './native.ts';
 import type { NotifyState } from './native.ts';
-import { remindWords } from './plan.ts';
+import { REMIND, remindWords } from './plan.ts';
 import { demo, editSettings, forget, say, useStore } from './store.ts';
 
 const Switch = ({ label, hint, on, set, disabled }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void; disabled?: boolean }) => (
@@ -103,7 +103,7 @@ export function SettingsPanel({ close }: { close: () => void }) {
             {c.digest && <div class="row"><span>Send the summary at</span><TimePick label="Send the summary at" value={c.digestTime} set={(v) => save({ digestTime: v })} /></div>}
             {c.emailReminders && !demo && <button class="link" onClick={() => attempt(() => api.test(token, 'email'), 'Test email sent.')}>Send a test email</button>}</section>
           <section><h3>Timing</h3>
-            <div class="row"><span>New tasks remind me</span><Pick many label="New tasks remind me" value={c.defaultRemind} show={!c.defaultRemind.length ? 'Never' : [...c.defaultRemind].sort((a, b) => a - b).map((m) => remindWords(m, true)).join(', ').replace(/^(.{24}).+/, `${c.defaultRemind.length} times`)} options={[0, 10, 60, 1440].map((m) => ({ value: m, label: remindWords(m, true) }))}
+            <div class="row"><span>New tasks remind me</span><Pick many label="New tasks remind me" value={c.defaultRemind} show={!c.defaultRemind.length ? 'Never' : [...c.defaultRemind].sort((a, b) => a - b).map((m) => remindWords(m, true)).join(', ').replace(/^(.{24}).+/, `${c.defaultRemind.length} times`)} options={REMIND.timed.map((m) => ({ value: m, label: remindWords(m, true) }))}
               set={(m) => save({ defaultRemind: c.defaultRemind.includes(m) ? c.defaultRemind.filter((x) => x !== m) : [...c.defaultRemind, m] })} /></div>
             <div class="row"><span>Tasks without a time<small>When to send their reminders</small></span><TimePick label="Reminder time for tasks without a time" value={c.morning} set={(v) => save({ morning: v })} /></div></section>
         </>}

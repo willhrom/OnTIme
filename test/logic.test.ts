@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import * as ece from 'http_ece';
 import { addMonths, anchor, nextDate, weekStartOf, zoned } from '../shared/time.ts';
 import { encrypt, generateVapid, isPushService, vapidHeader } from '../worker/src/push.ts';
+import { REMIND, REMIND_MOST, remindWords } from '../web/src/plan.ts';
 import { esc, reminderMail } from '../worker/src/mail.ts';
 import { calendar } from '../worker/src/calendar.ts';
 import { streak, asDoing, isDoing, outline } from '../web/src/plan.ts';
@@ -41,6 +42,15 @@ test('reminders count from the deadline when there is one', () => {
   expect(iso(anchor({ day: '2027-01-01', time: '10:00', due: '2027-01-03', dueTime: '' }, s)!.at)).toBe('2027-01-03T08:00:00.000Z');
   expect(iso(anchor({ day: '2027-01-01', time: '10:00', due: '', dueTime: '' }, s)!.at)).toBe('2027-01-01T10:00:00.000Z');
   expect(anchor({ day: '', time: '', due: '', dueTime: '' }, s)).toBeNull();
+  // Due the same day it starts: the start is what you want warning of.
+  expect(iso(anchor({ day: '2027-01-03', time: '10:00', due: '2027-01-03', dueTime: '' }, s)!.at)).toBe('2027-01-03T10:00:00.000Z');
+  expect(iso(anchor({ day: '2027-01-03', time: '10:00', due: '2027-01-03', dueTime: '17:00' }, s)!.at)).toBe('2027-01-03T17:00:00.000Z');
+});
+
+test('any reminder reads naturally', () => {
+  expect([0, 1, 45, 60, 90, 120, 1440, 1530, 4320, 10080, 20160].map((m) => remindWords(m, true))).toEqual(['When it starts', '1 min before', '45 min before', '1 hour before', '1 h 30 min before', '2 hours before', '1 day before', '1 day 1 h 30 min before', '3 days before', '1 week before', '2 weeks before']);
+  expect(remindWords(0, false)).toBe('That morning');
+  expect(Math.max(...REMIND.timed, ...REMIND.allDay)).toBeLessThanOrEqual(REMIND_MOST);
 });
 
 test('a device can decrypt the push, and the signature verifies', async () => {

@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { COLORS, EMPTY_TASK, webLink } from '../../shared/types.ts';
 import type { Repeat, Task, TaskPatch } from '../../shared/types.ts';
-import { dayDiff, localTime } from '../../shared/time.ts';
+import { anchor, localDate, localTime, zoned } from '../../shared/time.ts';
 import type { Draft } from './App.tsx';
-import { addTask, editTask, removeTask, useStore } from './store.ts';
-import { REPEATS, asDoing, isDoing, remindWords, spent } from './plan.ts';
+import { addTask, editTask, removeTask, say, useStore } from './store.ts';
+import type { View } from './store.ts';
+import { REMIND, REMIND_MOST, REPEATS, asDoing, clock, isDoing, relDay, remindWords, spent } from './plan.ts';
 import { DatePick, EndPick, Pick, TimePick } from './Fields.tsx';
 import { ProjectPick } from './Projects.tsx';
 import { Icon } from './Icon.tsx';
@@ -38,7 +39,6 @@ export function Editor({ draft, close }: { draft: Draft; close: () => void }) {
   const isNew = !draft.id;
   const [step, setStep] = useState(''), [shown, setShown] = useState<string[]>(EXTRAS.map((x) => x.key).filter((k) => original[k]));
   const addStep = () => { if (step.trim() && t.steps.length < 50) { up({ steps: [...t.steps, { text: step.trim(), done: false }] }); setStep(''); } };
-  const timed = t.due ? !!t.dueTime : !!t.time;
   const dates = { today: s.today, weekStart: s.settings.weekStart }, soon = localTime(Date.now(), s.settings.tz);
 
   const save = (e?: Event) => {
@@ -56,8 +56,6 @@ export function Editor({ draft, close }: { draft: Draft; close: () => void }) {
   };
   // Giving a task its first date brings the usual reminders with it.
   const date = (p: TaskPatch) => up({ ...p, ...(!t.day && !t.due && !t.remind.length ? { remind: s.settings.defaultRemind } : {}) });
-  const choices = [...new Set([0, ...(timed ? [10, 30, 60] : []), 1440, 2880, 10080, ...t.remind])].sort((a, b) => a - b);
-  const reminders = [...t.remind].sort((a, b) => a - b).map((m) => remindWords(m, timed));
   const dated = !!(t.day || t.due);
 
   return (
@@ -84,9 +82,7 @@ export function Editor({ draft, close }: { draft: Draft; close: () => void }) {
           <div><span>Due</span><div>{t.due && <TimePick label="Due time" value={t.dueTime} empty="Time" now="17:00" set={(dueTime) => up({ dueTime })} />}
             <DatePick plain label="Due date" value={t.due} empty="None" {...dates} set={(due) => (due ? date({ due }) : up({ due: '', dueTime: '' }))} /></div></div>
           {dated && <>
-            <div><span>Remind me{t.due && t.day && dayDiff(t.due, t.day) !== 0 && reminders.length > 0 && <small>Counted from the due date</small>}</span>
-              <Pick plain many label="Remind me" value={t.remind} show={!reminders.length ? 'Never' : reminders.length > 1 ? `${reminders[0]} + ${reminders.length - 1}` : reminders[0]} options={choices.map((m) => ({ value: m, label: remindWords(m, timed) }))}
-                set={(m) => up({ remind: t.remind.includes(m) ? t.remind.filter((x) => x !== m) : [...t.remind, m].slice(-8) })} /></div>
+            <Reminders t={t} set={(remind) => up({ remind })} s={s} />
             <div><span>Repeat</span><Pick plain label="Repeat" value={t.repeat} options={Object.entries(REPEATS).map(([value, label]) => ({ value: value as Repeat, label }))} set={(repeat) => up({ repeat })} /></div>
           </>}
         </div>
@@ -114,4 +110,35 @@ export function Editor({ draft, close }: { draft: Draft; close: () => void }) {
       </form>
     </Panel>
   );
+}
+
+const UNITS = [{ value: 1, label: 'minutes before' }, { value: 60, label: 'hours before' }, { value: 1440, label: 'days before' }, { value: 10080, label: 'weeks before' }, { value: 0, label: 'at an exact time' }];
+
+/** When to be reminded: the usual choices, any amount of time before, or a moment picked by hand. */
+function Reminders({ t, set, s }: { t: Omit<Task, 'id'>; set: (remind: number[]) => void; s: View }) {
+  const [own, setOwn] = useState(false), [n, setN] = useState('20'), [unit, setUnit] = useState(1), [day, setDay] = useState(''), [time, setTime] = useState('18:00');
+  const from = anchor(t, s.settings);
+  if (!from) return null;
+  const timed = from.kind === 'day' ? !!t.time : !!t.dueTime, words = (m: number) => (m === 0 && from.kind === 'due' ? (timed ? 'When it’s due' : 'That morning') : remindWords(m, timed));
+  const on = [...t.remind].sort((a, b) => a - b), most = on.length >= 8;
+  /** When a reminder would come, so nobody has to count back. */
+  const when = (m: number) => { const at = from.at - m * 60000; if (at < Date.now()) return 'passed'; return `${relDay(localDate(at, s.settings.tz), s.today)} ${clock(localTime(at, s.settings.tz))}`; };
+  /** Too late to be any use, unless the item comes round again. */
+  const gone = (m: number) => !t.repeat && from.at - m * 60000 < Date.now();
+  const minutes = unit ? (/^\d{1,5}$/.test(n.trim()) ? +n * unit : NaN) : Math.round((from.at - zoned(day || localDate(from.at, s.settings.tz), time, s.settings.tz)) / 60000);
+  const wrong = most ? 'That’s all 8 reminders. Remove one to add another.' : Number.isNaN(minutes) ? 'Type a whole number.' : minutes < 0 ? `Pick a time before it ${from.kind === 'due' ? 'is due' : 'starts'}.` : minutes > REMIND_MOST ? 'Reminders can be up to 60 days ahead.' : on.includes(minutes) ? 'You already have that one.' : gone(minutes) ? 'That moment has already passed.' : '';
+  const add = () => { if (!wrong) { set([...t.remind, minutes]); setOwn(false); } };
+  const list = [...new Set([...(timed ? REMIND.timed : REMIND.allDay).filter((m) => from.at < Date.now() || !gone(m)), ...on])].sort((a, b) => a - b);
+  return <>
+    <div><span>Remind me{from.kind === 'due' && t.day && t.due !== t.day && on.length > 0 && <small>Counted from the due date</small>}</span>
+      <Pick plain many label="Remind me" value={on} show={!on.length ? 'Never' : on.length > 1 ? `${words(on[0])} + ${on.length - 1}` : words(on[0])}
+        options={[{ value: -1, label: 'Choose another time…', closes: true }, ...list.map((m) => ({ value: m, label: words(m), note: when(m) }))]}
+        set={(m) => { if (m < 0) { setOwn(true); const before = localDate(from.at - 864e5, s.settings.tz), soonest = before > s.today ? before : localDate(from.at, s.settings.tz); setDay(soonest); setTime(before > s.today ? '18:00' : localTime(from.at, s.settings.tz)); } else if (on.includes(m)) set(t.remind.filter((x) => x !== m)); else if (most) say('You can have up to 8 reminders on one item.'); else set([...t.remind, m]); }} /></div>
+    {own && <div class="own-reminder" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as Element).tagName === 'INPUT' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); add(); } }}>
+      <div>{unit > 0 && <input class="field" inputMode="numeric" value={n} maxLength={5} aria-label="How long before" ref={(el) => { if (el && !el.dataset.met) { el.dataset.met = '1'; el.select(); } }} onInput={(e) => setN(e.currentTarget.value)} />}
+        <Pick label="Counted in" value={unit} options={UNITS} set={setUnit} />
+        </div>{!unit && <div class="own-exact"><DatePick label="Reminder day" value={day} empty="Day" today={s.today} weekStart={s.settings.weekStart} set={setDay} /><TimePick label="Reminder time" value={time} set={setTime} /></div>}
+      <p class="hint" aria-live="polite">{wrong || (when(minutes) === 'passed' ? 'Starts from the next repeat.' : `Comes ${when(minutes)}`)}</p>
+      <div><button type="button" class="quiet" onClick={() => setOwn(false)}>Cancel</button><button type="button" class="solid" disabled={!!wrong} onClick={add}>Add reminder</button></div></div>}
+  </>;
 }

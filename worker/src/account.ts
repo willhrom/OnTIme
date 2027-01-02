@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { FILES_TOTAL, FILE_MAX, FILE_PART, DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject, webLink } from '../../shared/types.ts';
 import type { Notice, Settings, SessionInfo, SyncResponse, Task, StoredFile } from '../../shared/types.ts';
-import { addDays, anchor, localDate, localTime, validTz, weekday, zoned } from '../../shared/time.ts';
+import { addDays, anchor, localDate, localTime, validTz, weekday, zoned, startsWhenDue } from '../../shared/time.ts';
 import { digits, randomToken, same, sha256, unb64u } from './crypto.ts';
 import type { Env } from './env.ts';
 import { calendar } from './calendar.ts';
@@ -284,6 +284,8 @@ export class Account extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       let rev = this.rev();
       const before = rev;
+      // Once, after the rule for what reminders count from changed: work them all out again.
+      if (!this.meta('remindRule')) { const s = this.settings(); for (const t of this.allTasks()) this.schedule(t, s, now); this.setMeta('remindRule', 2); reschedule = true; }
       for (const raw of rawOps) {
         const op = readOp(raw);
         if (!op) { rejected.push(String((raw as { id?: unknown } | null)?.id ?? '')); continue; }
@@ -440,14 +442,14 @@ export class Account extends DurableObject<Env> {
   }
 
   private when(t: Task, now: number, s: Settings): MailLine {
-    const day = t.due || t.day, time = t.due ? t.dueTime : t.time;
+    const byStart = startsWhenDue(t), day = t.due || t.day, time = t.due && !byStart ? t.dueTime : t.time;
     const today = localDate(now, s.tz);
     const d = new Date(`${day}T12:00:00Z`);
     const name = day === today ? 'today' : day === addDays(today, 1) ? 'tomorrow' : day === addDays(today, -1) ? 'yesterday'
       : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
     const clock = time ? ' at ' + new Date(`2000-01-01T${time}:00Z`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).replace(/\u202f/g, ' ') : '';
     const late = !!t.due && (t.due < today || (t.due === today && !!t.dueTime && t.dueTime < localTime(now, s.tz)));
-    return { title: t.title, notes: [t.place && `Where: ${t.place}`, t.people && `With: ${t.people}`, webLink(t.link), t.notes].filter(Boolean).join('\n'), late, when: (t.due ? (late ? 'was due ' : 'due ') : 'planned ') + name + clock };
+    return { title: t.title, notes: [t.place && `Where: ${t.place}`, t.people && `With: ${t.people}`, webLink(t.link), t.notes].filter(Boolean).join('\n'), late, when: (t.due && !byStart ? (late ? 'was due ' : 'due ') : 'planned ') + name + clock };
   }
 
   async alarm() {
@@ -525,7 +527,7 @@ export class Account extends DurableObject<Env> {
     if (!late.length && !planned.length && !due.length && !soon.length) return null;
     const heading = `Your ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday(today)]}`;
     return digestMail(heading, [
-      { name: 'Overdue', items: late.map(line) }, { name: 'Planned today', items: planned.map((t) => t.due ? line(t) : { ...line(t), when: t.time ? line(t).when.replace('planned today at ', '') : 'any time' }) },
+      { name: 'Overdue', items: late.map(line) }, { name: 'Planned today', items: planned.map((t) => t.due && !startsWhenDue(t) ? line(t) : { ...line(t), when: t.time ? line(t).when.replace('planned today at ', '') : 'any time' }) },
       { name: 'Due today', items: due.map(line) }, { name: 'Due in the next three days', items: soon.map(line) },
     ], appUrl);
   }
