@@ -127,8 +127,13 @@ function typedTime(s: string) {
   return readTime(s) || null;
 }
 /** `now` is where the list opens when nothing is set. Without `empty` the time can't be cleared. */
+/** The phone's own time picker, behind a time written the way the rest of the app writes it. */
+const TimeFace = ({ label, value, empty, disabled, set }: { label: string; value: string; empty?: string; disabled?: boolean; set: (v: string) => void }) => (
+  <label class={`field time-face ${value ? '' : 'unset'}`}><span aria-hidden="true">{value ? clock(value) : empty}</span>
+    <input type="time" aria-label={label} required={!empty} disabled={disabled} value={value} onInput={(e) => set(e.currentTarget.value)} onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* opens by itself */ } }} /></label>);
+
 export function TimePick({ label, value, set, empty, now = '09:00', disabled }: { label: string; value: string; set: (v: string) => void; empty?: string; now?: string; disabled?: boolean }) {
-  if (touch) return <input class={`field ${value ? '' : 'unset'}`} type="time" aria-label={label} required={!empty} disabled={disabled} value={value} onInput={(e) => (e.currentTarget.value || empty) && set(e.currentTarget.value)} />;
+  if (touch) return <TimeFace label={label} value={value} empty={empty} disabled={disabled} set={(v) => (v || empty) && set(v)} />;
   return <Combo label={label} value={value} text={value && clock(value)} kind="times" empty={empty} disabled={disabled} near={Math.ceil(inMinutes(value || now) / 15) % 96} set={set}
     options={empty && value ? [{ value: '', label: 'No time' }, ...TIMES] : TIMES} read={(s) => (s ? typedTime(s) : empty ? '' : null)} />;
 }
@@ -147,7 +152,7 @@ function typedEnd(s: string, start: string) {
 /** When something ends, kept as its length so moving the start moves the end along. */
 export function EndPick({ start, mins, set, disabled }: { start: string; mins: number; set: (mins: number) => void; disabled?: boolean }) {
   const end = start && mins ? addClock(start, mins) : '';
-  if (touch) return <input class={`field ${end ? '' : 'unset'}`} type="time" aria-label="End time" disabled={disabled} value={end} onInput={(e) => set(e.currentTarget.value ? until(start, e.currentTarget.value) : 0)} />;
+  if (touch) return <TimeFace label="End time" value={end} empty="End" disabled={disabled} set={(v) => set(v ? until(start, v) : 0)} />;
   const steps = disabled ? [] : [...new Set([...Array.from({ length: 49 }, (_, i) => (i + 1) * 15 - (inMinutes(start) % 15)), ...(mins ? [mins] : [])])].sort((a, b) => a - b);
   return <Combo label="End time" kind="times" value={String(mins)} text={end && clock(end)} empty="End" disabled={disabled} near={3} set={(v) => set(+v)}
     options={[...(mins ? [{ value: '0', label: 'No end time' }] : []), ...steps.map((m) => ({ value: String(m), label: clock(addClock(start, m)), note: spent(m) }))]}

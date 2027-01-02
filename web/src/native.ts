@@ -69,12 +69,19 @@ export async function notifyOff(): Promise<NotifyState> {
   }
   return 'off';
 }
+/** After signing in, and at every start: browsers replace push addresses now and then, and a sign-out elsewhere removes them. */
+export async function keepPush() {
+  const t = state().session?.token;
+  if (t && !desktop && wanted() && 'serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') await subscribe(t);
+}
+/** Whether to offer notifications here: once per device, until it is answered. */
+export const askNotify = async () => { const n = await notifyState(); return !store(localStorage, 'notify.asked') && (n === 'off' || n === 'install-first') ? n : ''; };
+export const notifyAsked = () => { store(localStorage, 'notify.asked', '1'); };
 async function showNative(title: string, body: string) {
   const n = await import('@tauri-apps/plugin-notification');
   n.sendNotification({ title, body });
 }
 export async function testNotify() {
-  if (desktop) return showNative('Notifications are working', 'Reminders will show up like this.');
   await api.test(state().session!.token, 'push');
 }
 
@@ -125,9 +132,6 @@ export function startNative(openTask: (id: string) => void) {
     const look = () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); };
     setInterval(look, 3600_000);
     document.addEventListener('visibilitychange', look);
-    // Browsers replace push addresses now and then; keep the server's copy current.
-    const t = state().session?.token;
-    if (t && wanted() && Notification.permission === 'granted') subscribe(t).catch(() => {});
   }).catch((e) => console.warn('offline support unavailable', e));
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne) say('OnTime was updated.', 'Reload', () => location.reload(), true); });
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.openTask) openTask(e.data.openTask); });

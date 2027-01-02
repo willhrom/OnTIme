@@ -3,7 +3,7 @@ import { ANDROID_SHELL } from '../../shared/types.ts';
 import type { Task, TaskPatch } from '../../shared/types.ts';
 import { addDays, addMonths, weekStartOf } from '../../shared/time.ts';
 import { addNote, addProject, addTask, demo, editTask, hush, say, short, state, useStore } from './store.ts';
-import { androidShell, startNative } from './native.ts';
+import { androidShell, askNotify, autostart, desktop, keepPush, notifyAsked, notifyOn, startNative } from './native.ts';
 import { clock, dateLong, dateShort, dayShort, layout, monthName, relDay, range, spent } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { DayView, MonthView, Side, TaskRow, WeekView } from './Views.tsx';
@@ -62,6 +62,8 @@ export function App() {
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
+  const token = s.session?.token;
+  useEffect(() => { if (token && !demo) keepPush().catch(() => {}); }, [token]);
   // A task opened from a notification may arrive a moment after the app does.
   useEffect(() => { if (pending.current && s.byId[pending.current]) openId(pending.current); }, [s.tasks]);
   useEffect(() => { if (lastToday.current !== s.today) { if (at.date === lastToday.current) go(at.mode, s.today); lastToday.current = s.today; } }, [s.today]);
@@ -134,6 +136,7 @@ export function App() {
           </div>
         </header>
         {demo && <p class="demo-note">You're looking around with sample tasks. Nothing here is saved. <a href="./">Sign in to start your own</a></p>}
+        {!demo && s.settings.pushReminders && <AskNotify />}
         {adds && <div class={`under-bar ${isCal ? '' : 'home-bar'}`}>
           <QuickAdd input={quick} day={at.mode === 'day' ? at.date : at.mode === 'home' ? s.today : ''} onMore={setDraft} />
           {isCal && <nav class="modes" aria-label="Tasks view">{TASKS.map((m) => <button key={m} class={m === 'later' ? 'narrow-only' : ''} aria-current={at.mode === m ? 'page' : undefined} onClick={() => go(m)}>{NAMES[m]}</button>)}</nav>}
@@ -164,6 +167,26 @@ export function App() {
       <Toasts />
     </div>
   );
+}
+
+/** Offers notifications once on every device, since each one has to allow them for itself. */
+function AskNotify() {
+  const [ask, setAsk] = useState<'' | 'off' | 'install-first'>(''), [busy, setBusy] = useState(false);
+  useEffect(() => { askNotify().then(setAsk).catch(() => {}); }, []);
+  if (!ask) return null;
+  const done = () => { notifyAsked(); setAsk(''); };
+  const on = async () => {
+    setBusy(true);
+    try {
+      const n = await notifyOn();
+      if (n === 'on' && desktop) await autostart.set(true).catch(() => {});
+      if (n === 'on') { done(); say('Reminders are on.'); }
+      else if (n === 'blocked') { done(); say('Notifications are blocked. Allow them for OnTime in your device or browser settings.'); }
+    } catch (e) { say(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  return <div class="ask-notify" role="region" aria-label="Notifications"><Icon n="bell" />
+    <p>{ask === 'install-first' ? 'For reminders on this device, tap Share, then Add to Home Screen, and open OnTime from there.' : desktop ? 'Turn on reminders here? OnTime will also open at login.' : 'Turn on reminders for this device?'}</p>
+    <div><button class="quiet" onClick={done}>{ask === 'off' ? 'Not now' : 'Got it'}</button>{ask === 'off' && <button class="solid" disabled={busy} onClick={on}>Turn on</button>}</div></div>;
 }
 
 /** The side menu on phones. Closes on a tap outside, the back button, or a swipe to the left. */

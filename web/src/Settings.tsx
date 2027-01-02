@@ -93,10 +93,10 @@ export function SettingsPanel({ close }: { close: () => void }) {
 
         {tab === 'Reminders' && <>
           <section><h3>Notifications</h3>
-            <Switch label={desktop ? 'On this computer' : 'On this device'} on={notify === 'on'} set={toggleNotify} disabled={demo || ['blocked', 'unsupported', 'install-first'].includes(notify)}
-              hint={{ on: desktop ? 'Works while OnTime is running, including in the menu bar or tray.' : 'Works even when OnTime is closed.', off: undefined, blocked: 'Blocked. Allow notifications for OnTime in your device or browser settings.', unsupported: "This browser can't show notifications.", 'install-first': 'First add OnTime to your Home Screen: tap Share, then Add to Home Screen, and open it from there.' }[notify]} />
-            <Switch label="On all my devices" hint="Turn off to pause them everywhere." on={c.pushReminders} set={(v) => save({ pushReminders: v })} />
-            {notify === 'on' && <button class="link" onClick={() => attempt(testNotify)}>Send a test notification</button>}</section>
+            <Switch label="Push reminders" hint="Turn off to pause them on every device." on={c.pushReminders} set={(v) => save({ pushReminders: v })} />
+            <Switch label={desktop ? 'On this computer' : 'On this device'} on={notify === 'on'} set={toggleNotify} disabled={demo || !c.pushReminders || ['blocked', 'unsupported', 'install-first'].includes(notify)}
+              hint={{ on: desktop ? 'Works while OnTime is running, including in the menu bar or tray.' : 'Works even when OnTime is closed.', off: 'Each device has its own switch.', blocked: 'Blocked. Allow notifications for OnTime in your device or browser settings.', unsupported: "This browser can't show notifications.", 'install-first': 'First add OnTime to your Home Screen: tap Share, then Add to Home Screen, and open it from there.' }[notify]} />
+            {c.pushReminders && !demo && <button class="link" onClick={() => attempt(testNotify, 'Test sent to every device with notifications on.')}>Send a test to all my devices</button>}</section>
           <section><h3>Email</h3>
             <Switch label="Email reminders" hint={demo ? undefined : `Sent to ${s.session?.email}`} on={c.emailReminders} set={(v) => save({ emailReminders: v })} />
             <Switch label="Daily summary" hint="What's planned, due and overdue." on={c.digest} set={(v) => save({ digest: v })} />

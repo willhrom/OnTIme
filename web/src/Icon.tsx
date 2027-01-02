@@ -1,5 +1,5 @@
 const PATHS = {
-  left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', down: 'M7 10l5 5 5-5', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', tick: 'M5 12.5l4.5 4.5L19 7',
+  left: 'M15 5l-7 7 7 7', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4.500l3 1.800', right: 'M9 5l7 7-7 7', down: 'M7 10l5 5 5-5', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', tick: 'M5 12.5l4.5 4.5L19 7',
   day: 'M4 5h16v15H4zM4 9h16M8 14h5', week: 'M4 5h16v15H4zM4 9h16M9.3 9v11M14.7 9v11', month: 'M4 5h16v15H4zM4 9h16M4 14.5h16M9.3 9v11M14.7 9v11',
   later: 'M4 13l3-8h10l3 8v7H4zM4 13h5l1 3h4l1-3h5', flag: 'M6 21V4h11l-2 4 2 4H6', bell: 'M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4',
   repeat: 'M4 11V9a3 3 0 013-3h12M16 3l3 3-3 3M20 13v2a3 3 0 01-3 3H5M8 21l-3-3 3-3', note: 'M5 7h14M5 12h14M5 17h8', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',

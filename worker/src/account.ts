@@ -543,16 +543,14 @@ export class Account extends DurableObject<Env> {
     return json({ ok: true });
   }
 
-  private async pushAll(payload: { title: string; body: string; taskId: string }, session?: string) {
-    const targets = this.rows<{ endpoint: string; p256dh: string; auth: string }>(
-      session ? 'SELECT * FROM push WHERE session = ?' : 'SELECT * FROM push WHERE ? IS NOT NULL', session ?? '');
-    const results = await Promise.all(targets.map(async (t) => {
+  private async pushAll(payload: { title: string; body: string; taskId: string }) {
+    const targets = this.rows<{ endpoint: string; p256dh: string; auth: string; session: string }>('SELECT * FROM push');
+    return Promise.all(targets.map(async (t) => {
       let r = await sendPush(this.env, t, payload);
       if (r === 'failed') r = await sendPush(this.env, t, payload);
       if (r === 'gone') this.sql.exec('DELETE FROM push WHERE endpoint = ?', t.endpoint);
-      return r;
+      return { session: t.session, r };
     }));
-    return results.filter((r) => r === 'ok').length;
   }
 
   private async test(b: Record<string, unknown>, sid: string) {
@@ -566,8 +564,12 @@ export class Account extends DurableObject<Env> {
       }
       return json({ ok: true });
     }
-    const n = await this.pushAll({ title: 'Notifications are working', body: 'Reminders will show up like this.', taskId: '' }, sid);
-    if (!n) throw new Refuse(502, "The notification couldn't be delivered. Turn notifications off and on again.");
+    // The same two ways a reminder travels: a push to phones and browsers, a notice to open apps.
+    const note = { title: 'Notifications are working', body: 'Reminders will show up like this.' };
+    this.sql.exec('INSERT INTO notices (at, title, body, task) VALUES (?, ?, ?, ?)', Date.now(), note.title, note.body, '');
+    this.broadcast({ t: 'notice' });
+    const here = (await this.pushAll({ ...note, taskId: '' })).find((x) => x.session === sid);
+    if (here && here.r !== 'ok') throw new Refuse(502, "The notification couldn't be delivered. Turn notifications off and on again.");
     return json({ ok: true });
   }
 }
