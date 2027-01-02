@@ -41,7 +41,7 @@ export function App() {
   const [at, setAt] = useState(readHash);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [settings, setSettings] = useState(false), [finding, setFinding] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(false), [menu, setMenu] = useState(false);
   const quick = useRef<HTMLInputElement>(null);
   const pending = useRef<string | undefined>(at.task);
   const lastToday = useRef(s.today);
@@ -109,7 +109,7 @@ export function App() {
   ];
   const tabs: [Mode, string, IconName][] = [['home', 'Home', 'home'], [calendar.current, 'Tasks', 'tasks'], ['projects', 'Projects', 'folder'], ['notes', 'Notes', 'notes'], ['map', 'Map', 'map'], ['progress', 'Progress', 'progress']];
   const nav = (cls: string) => <nav class={cls} aria-label="Main">{tabs.map(([m, name, icon]) => (
-    <button key={name} aria-current={(name === 'Tasks' ? isCal : at.mode === m) ? 'page' : undefined} onClick={() => { if (m === at.mode) { setProject(''); setNote(''); } go(m); }} title={name}><Icon n={icon} /><span>{name}</span></button>))}</nav>;
+    <button key={name} aria-current={(name === 'Tasks' ? isCal : at.mode === m) ? 'page' : undefined} onClick={() => { setMenu(false); if (m === at.mode) { setProject(''); setNote(''); } go(m); }} title={name}><Icon n={icon} /><span>{name}</span></button>))}</nav>;
 
   return (
     <div class="shell">
@@ -121,6 +121,7 @@ export function App() {
       </aside>
       <main>
         <header class="bar">
+          <button class="icon bar-menu" onClick={() => setMenu(true)} aria-label="Menu" aria-haspopup="dialog"><Icon n="menu" /></button>
           <h1><span class="full">{title}</span><span class="brief">{brief}</span></h1>
           <div class="bar-tools">
             {s.status === 'offline' && <span class="offline" title="Your changes are saved here and sync when you reconnect.">Offline{s.waiting ? `, ${s.waiting} to sync` : ''}</span>}
@@ -130,7 +131,6 @@ export function App() {
               <button class="icon" onClick={() => step(1)} aria-label={`Next ${at.mode}`}><Icon n="right" /></button>
             </div>}
             <button class="find" onClick={() => setFinding(true)} aria-label="Search or run a command"><Icon n="search" /><span>Search</span><kbd>/</kbd></button>
-            <button class="icon bar-gear" onClick={() => setSettings(true)} aria-label="Settings"><Icon n="gear" /></button>
           </div>
         </header>
         {demo && <p class="demo-note">You're looking around with sample tasks. Nothing here is saved. <a href="./">Sign in to start your own</a></p>}
@@ -154,16 +154,25 @@ export function App() {
           </div>}
         </div>
         {adds && <button class="fab" aria-label="Add a task" onClick={() => setAdding(true)}><Icon n="plus" /></button>}
-        {nav('tabs')}
       </main>
       {draft && <Editor draft={draft} close={() => setDraft(null)} />}
       <Viewer />
+      {menu && <Drawer close={() => setMenu(false)}>{nav('nav')}<button class="side-foot" onClick={() => { setMenu(false); setSettings(true); }}><Icon n="gear" /><span>Settings</span></button></Drawer>}
       {adding && <Adder day={at.mode === 'day' || at.mode === 'month' ? at.date : at.mode === 'home' ? s.today : ''} close={() => setAdding(false)} onMore={(d) => { setAdding(false); setDraft(d); }} />}
       {finding && <Search s={s} commands={commands} close={() => setFinding(false)} open={(t) => { setFinding(false); open(t); }} openNote={(id) => { setFinding(false); toNote(id); }} openProject={(id) => { setFinding(false); toProject(id); }} add={(title) => { setFinding(false); setDraft(parseQuick(title, s.today, s.settings.lists)); }} />}
       {settings && <SettingsPanel close={() => setSettings(false)} />}
       <Toasts />
     </div>
   );
+}
+
+/** The side menu on phones. Closes on a tap outside, the back button, or a swipe to the left. */
+function Drawer({ close, children }: { close: () => void; children: preact.ComponentChildren }) {
+  const box = useRef<HTMLDialogElement>(null), x0 = useRef(0);
+  useModal(box);
+  return <dialog ref={box} class="drawer" aria-label="Menu" onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => { if (e.target === box.current) close(); }}
+    onTouchStart={(e) => { x0.current = e.touches[0].clientX; }} onTouchEnd={(e) => { if (e.changedTouches[0].clientX - x0.current < -50) close(); }}>
+    <div><p class="side-brand"><img src="./icon.svg" alt="" /><span>OnTime</span></p>{children}</div></dialog>;
 }
 
 /** Adding a task on a phone: the same box as on a computer, over the page with room to show what it understood. */
