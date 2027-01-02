@@ -153,25 +153,32 @@ test('reminders fire on time by email and to open apps, and codes cannot be gues
   // Notes sync field by field, and an edit can't bring back a deleted one.
   const nop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'note', key: 'note-trip', patch });
   await call('/sync', { since: 0, ops: [nop({ title: 'Trip', created: 5, updated: 5 })] }, cat);
-  const noted = (await call('/sync', { since: 0, ops: [nop({ body: 'Pack a hat', updated: 6 }), nop({ body: 'x'.repeat(10001) })] }, cat)).data;
-  expect(noted.notes).toEqual([{ id: 'note-trip', title: 'Trip', body: 'Pack a hat', pinned: false, created: 5, updated: 6 }]);
+  const noted = (await call('/sync', { since: 0, ops: [nop({ body: 'Pack a hat', updated: 6 }), nop({ body: 'x'.repeat(20001) })] }, cat)).data;
+  expect(noted.notes).toEqual([{ id: 'note-trip', title: 'Trip', body: 'Pack a hat', project: '', pinned: false, created: 5, updated: 6 }]);
   expect(noted.rejected).toHaveLength(1);
   const gone = (await call('/sync', { since: noted.rev, ops: [nop(null), nop({ body: 'late' })] }, cat)).data;
   expect(gone.gone).toEqual(['note-trip']);
 
-  // The server ends a focus session, notifies, and counts it once.
-  const set = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'settings', patch });
-  const timer = (left: number, mins: number, more = {}) => ({ timer: { end: Date.now() + left, mins, rest: false, task: 'task-rent', left: 0, ...more } });
-  await call('/sync', { since: 0, ops: [set({ ...timer(1500, 25), focus: { '2026-01-01': 999 } })] }, cat);
-  const done = await until(async () => { const r = (await call('/sync', { since: 0, ops: [], noticesAfter: lastNotice }, cat)).data; return r.settings.timer === null && r; }, 8000);
-  expect(done.notices.at(-1).title).toBe('25 minutes done');
-  expect(Object.values(done.settings.focus)).toEqual([25]);
-  expect(done.tasks.find((t: any) => t.id === 'task-rent').focus).toBe(25);
-  // Finishing early counts only the time worked; breaks and paused time don't count.
-  await call('/sync', { since: 0, ops: [set(timer(0, 25, { left: 15 * 60000 }))] }, cat);
-  await call('/sync', { since: 0, ops: [set({ timer: null })] }, cat);
-  await call('/sync', { since: 0, ops: [set(timer(60000, 5, { rest: true }))] }, cat);
-  expect(Object.values((await call('/sync', { since: 0, ops: [set({ timer: null })] }, cat)).data.settings.focus)).toEqual([35]);
+  // Deleting a project keeps what was in it.
+  const pop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'project', key: 'proj-one', patch });
+  await call('/sync', { since: 0, ops: [pop({ title: 'Launch', created: 3, updated: 3, links: [{ name: 'Docs', url: 'a.test' }] }), op('task-rent', { project: 'proj-one' }), pop({ status: 9 })] }, cat);
+  const projected = (await call('/sync', { since: 0, ops: [] }, cat)).data;
+  expect(projected.projects).toEqual([{ id: 'proj-one', title: 'Launch', about: '', color: 1, status: 0, due: '', links: [{ name: 'Docs', url: 'a.test' }], created: 3, updated: 3 }]);
+  const after = (await call('/sync', { since: projected.rev, ops: [pop(null)] }, cat)).data;
+  expect(after).toMatchObject({ gone: ['proj-one'], projects: [], tasks: [] });
+
+  // Maps sync card by card.
+  const mop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'map', key: 'map-plan', patch });
+  await call('/sync', { since: 0, ops: [mop({ title: 'Plan', created: 7, updated: 7, nodes: { card01: { x: 0, y: 0, text: 'A' }, card02: { x: 200, y: 0, text: 'B' } }, links: { link01: { a: 'card01', b: 'card02', text: 'leads to' } } })] }, cat);
+  await Promise.all([call('/sync', { since: 0, ops: [mop({ nodes: { card01: { done: true } } })] }, cat), call('/sync', { since: 0, ops: [mop({ nodes: { card01: { x: 40 } } })] }, cat)]);
+  const mapped = (await call('/sync', { since: 0, ops: [] }, cat)).data;
+  expect(mapped.maps[0]).toMatchObject({ title: 'Plan', nodes: { card01: { x: 40, done: true, text: 'A' } }, links: { link01: { text: 'leads to' } } });
+  expect((await call('/sync', { since: mapped.rev, ops: [mop(null)] }, cat)).data).toMatchObject({ gone: ['map-plan'], maps: [] });
+
+  // Installed apps from before the focus timer was removed still get the fields they expect, and can't start one.
+  const old = (await call('/sync', { since: 0, ops: [{ id: 'op' + randomBytes(8).toString('hex'), kind: 'settings', patch: { timer: { end: Date.now() + 500, mins: 25, rest: false, task: '', left: 0 }, weekStart: 0 } }] }, cat)).data;
+  expect(old.rejected).toEqual([]);
+  expect(old.settings).toMatchObject({ timer: null, focus: {}, weekStart: 0 });
 
   // The calendar link works without signing in, and dies when it's turned off.
   const { key: feed } = (await call('/feed', { on: true }, cat)).data;

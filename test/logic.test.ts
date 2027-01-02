@@ -1,4 +1,4 @@
-import { webLink } from '../shared/types.ts';
+import { mergeMap, webLink } from '../shared/types.ts';
 import { expect, test } from 'vitest';
 import crypto from 'node:crypto';
 import * as ece from 'http_ece';
@@ -6,7 +6,7 @@ import { addMonths, anchor, nextDate, weekStartOf, zoned } from '../shared/time.
 import { encrypt, generateVapid, isPushService, vapidHeader } from '../worker/src/push.ts';
 import { esc, reminderMail } from '../worker/src/mail.ts';
 import { calendar } from '../worker/src/calendar.ts';
-import { streak } from '../web/src/plan.ts';
+import { streak, outline } from '../web/src/plan.ts';
 import { DEFAULT_SETTINGS, EMPTY_TASK } from '../shared/types.ts';
 import { network } from '../worker/src/index.ts';
 import { digits } from '../worker/src/crypto.ts';
@@ -137,4 +137,31 @@ test('codes have the right length and spread', () => {
   const all = Array.from({ length: 2000 }, () => digits(8));
   expect(all.every((c) => /^\d{8}$/.test(c))).toBe(true);
   expect(new Set(all).size).toBeGreaterThan(1990);
+});
+
+test('two devices can edit one map', () => {
+  const card = (text: string) => ({ x: 0, y: 0, text });
+  const m = mergeMap('m', undefined, { created: 1, nodes: { aaaaaa: card('A'), bbbbbb: card('B') }, links: { l11111: { a: 'aaaaaa', b: 'bbbbbb', text: 'why' } } });
+  const both = mergeMap('m', mergeMap('m', m, { nodes: { aaaaaa: { x: 50 } } }), { nodes: { aaaaaa: { text: 'A2' } } });
+  expect(both.nodes.aaaaaa).toMatchObject({ x: 50, text: 'A2', done: false });
+  // Removing a card takes its connections along, and a late move can't bring it back.
+  const gone = mergeMap('m', mergeMap('m', both, { nodes: { bbbbbb: null } }), { nodes: { bbbbbb: { x: 9 } }, links: { l11111: { text: 'late' } } });
+  expect(Object.keys(gone.nodes)).toEqual(['aaaaaa']);
+  expect(gone.links).toEqual({});
+  expect(m.links.l11111.text).toBe('why');
+});
+
+test('a map exports as a nested checklist', () => {
+  const n = (text: string, done = false) => ({ x: 0, y: 0, text, color: 1, done, task: '' });
+  const map = { id: 'm', title: 'Trip', project: '', created: 1, updated: 1, nodes: { a: n('Trip'), b: n('Flights', true), c: n('Budget'), d: n('Alone') }, links: { x: { a: 'a', b: 'b', text: 'first' }, y: { a: 'a', b: 'c', text: '' }, z: { a: 'b', b: 'c', text: 'biggest\ncost' } } };
+  expect(outline(map, {})).toBe('Trip\n\n- [ ] Trip\n  - [x] Flights (first)\n    Also connects to Budget: biggest cost\n  - [ ] Budget\n- [ ] Alone\n');
+  // A ring of connections has no start, and must still end.
+  expect(outline({ ...map, links: { x: { a: 'a', b: 'b', text: '' }, y: { a: 'b', b: 'c', text: '' }, z: { a: 'c', b: 'a', text: '' } } }, {}).split('\n')).toHaveLength(8);
+});
+
+test('map changes are validated', () => {
+  const op = (patch: unknown) => readOp({ id: 'op123456', kind: 'map', key: 'map12345', patch });
+  expect(op({ title: 'T', nodes: { abcdef: { x: 1, y: -2, text: 'hi' }, abcdeg: null } })).toBeTruthy();
+  for (const bad of [{ nodes: [] }, { nodes: { abcdef: { x: 'a' } } }, { nodes: { abcdef: { x: 1.5 } } }, { nodes: { abcdef: { evil: 1 } } }, { nodes: { abcdef: { text: 'x'.repeat(501) } } }, { nodes: { short: null } }, { links: { abcdef: { a: 'x' } } }, { nodes: JSON.parse('{"__proto__": {"x": 1}}') }, { nodes: { constructor: 5 } },
+    { nodes: Object.fromEntries(Array.from({ length: 301 }, (_, i) => [`n${100000 + i}`, null])) }]) expect(op(bad), JSON.stringify(bad).slice(0, 80)).toBeNull();
 });

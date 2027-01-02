@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeNote, webLink } from '../../shared/types.ts';
+import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject, webLink } from '../../shared/types.ts';
 import type { Notice, Settings, SessionInfo, SyncResponse, Task } from '../../shared/types.ts';
 import { addDays, anchor, localDate, localTime, validTz, weekday, zoned } from '../../shared/time.ts';
 import { digits, randomToken, same, sha256, unb64u } from './crypto.ts';
@@ -10,6 +10,8 @@ import type { Mail, MailLine } from './mail.ts';
 import { isPushService, sendPush } from './push.ts';
 import { isAuthKey, readOp } from './validate.ts';
 
+/** Where each kind is kept, and how many an account can have. */
+const KINDS = { habit: { table: 'habits', most: 50 }, note: { table: 'notes', most: 300 }, map: { table: 'maps', most: 50 }, project: { table: 'projects', most: 100 } } as const;
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const SESSION_LIFE = 90 * DAY;
 const MAX_TASKS = 20_000;
@@ -41,6 +43,8 @@ export class Account extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS tasks_rev ON tasks (rev);
       CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
       CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
+      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
+      CREATE TABLE IF NOT EXISTS maps (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, hash TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, session TEXT NOT NULL);
@@ -282,21 +286,20 @@ export class Account extends DurableObject<Env> {
         this.sql.exec('INSERT INTO ops (id, at) VALUES (?, ?)', op.id, now);
         if (op.kind === 'settings') {
           const old = this.settings(), next = { ...old, ...op.patch };
-          if (op.patch.timer === null && old.timer) rev = this.logFocus(next, old.timer, (old.timer.left || old.timer.end - now) / MIN, now, rev);
           this.setMeta('settings', next);
           this.setMeta('settingsRev', ++rev);
           if (old.tz !== next.tz || old.morning !== next.morning) for (const t of this.allTasks()) this.schedule(t, next, now);
           reschedule = true;
           continue;
         }
-        if (op.kind === 'habit' || op.kind === 'note') {
-          const table = op.kind === 'habit' ? 'habits' : 'notes';
+        if (op.kind !== 'task') {
+          const { table, most } = KINDS[op.kind];
           const row = this.rows<{ data: string | null }>(`SELECT data FROM ${table} WHERE id = ?`, op.key)[0];
           const had = row?.data ? JSON.parse(row.data) : undefined;
           if (op.patch === null) { if (had) this.sql.exec(`UPDATE ${table} SET data = NULL, rev = ? WHERE id = ?`, ++rev, op.key); continue; }
           if (!had && !op.patch.created) continue; // an edit to something another device deleted
-          if (!had && this.rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE data IS NOT NULL`)[0].n >= (op.kind === 'habit' ? 50 : 300)) { rejected.push(op.id); continue; }
-          const next = op.kind === 'habit' ? mergeHabit(op.key, had, op.patch) : mergeNote(op.key, had, op.patch);
+          if (!had && this.rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE data IS NOT NULL`)[0].n >= most) { rejected.push(op.id); continue; }
+          const next = op.kind === 'habit' ? mergeHabit(op.key, had, op.patch) : op.kind === 'map' ? mergeMap(op.key, had, op.patch) : op.kind === 'project' ? mergeProject(op.key, had, op.patch) : mergeNote(op.key, had, op.patch);
           this.sql.exec(`INSERT INTO ${table} (id, rev, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, data = excluded.data`, op.key, ++rev, JSON.stringify(next));
           continue;
         }
@@ -325,32 +328,23 @@ export class Account extends DurableObject<Env> {
 
     const since = Number.isInteger(b.since) ? (b.since as number) : 0;
     const full = since <= 0 || since > rev;
-    const changedIn = (table: 'tasks' | 'habits' | 'notes') => this.rows<{ id: string; data: string | null }>(
+    const changedIn = (table: 'tasks' | 'habits' | 'notes' | 'maps' | 'projects') => this.rows<{ id: string; data: string | null }>(
       `SELECT id, data FROM ${table} WHERE rev > ?${full ? ' AND data IS NOT NULL' : ''}`, full ? 0 : since);
-    const rows = changedIn('tasks'), habits = changedIn('habits'), notes = changedIn('notes');
+    const rows = changedIn('tasks'), habits = changedIn('habits'), notes = changedIn('notes'), maps = changedIn('maps'), projects = changedIn('projects');
     const last = this.rows<{ id: number }>('SELECT COALESCE(MAX(id), 0) AS id FROM notices')[0].id;
     return {
       rev, full, rejected,
       tasks: rows.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
       habits: habits.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
       notes: notes.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
-      gone: [...rows, ...habits, ...notes].filter((r) => !r.data).map((r) => r.id),
-      settings: full || (this.meta<number>('settingsRev') ?? 0) > since ? this.settings() : null,
+      maps: maps.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
+      projects: projects.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
+      gone: [...rows, ...habits, ...notes, ...maps, ...projects].filter((r) => !r.data).map((r) => r.id),
+      // The empty timer and focus are for installed apps older than 1.0.5, which still expect them.
+      settings: full || (this.meta<number>('settingsRev') ?? 0) > since ? Object.assign(this.settings(), { timer: null, focus: {} }) : null,
       notices: Number.isInteger(b.noticesAfter) ? this.rows<Notice>('SELECT id, at, title, body, task AS taskId FROM notices WHERE id > ? AND at > ? ORDER BY id', b.noticesAfter as number, now - 12 * HOUR) : [],
       lastNotice: last,
     };
-  }
-
-  // ---- focus timer ----
-  /** Adds the minutes actually worked to the day and the task. Counting here means they're counted once. */
-  private logFocus(s: Settings, timer: NonNullable<Settings['timer']>, minutesLeft: number, now: number, rev: number): number {
-    const mins = Math.round(timer.mins - Math.max(0, minutesLeft));
-    if (timer.rest || mins < 1) return rev;
-    const today = localDate(now, s.tz);
-    s.focus = Object.fromEntries(Object.entries({ ...s.focus, [today]: (s.focus[today] || 0) + mins }).sort().slice(-60));
-    const task = timer.task && this.task(timer.task);
-    if (task) this.sql.exec('UPDATE tasks SET rev = ?, data = ? WHERE id = ?', ++rev, JSON.stringify({ ...task, focus: (task.focus || 0) + mins }), task.id);
-    return rev;
   }
 
   // ---- calendar link ----
@@ -395,8 +389,7 @@ export class Account extends DurableObject<Env> {
       if (digest) this.setMeta('digestAt', { at: digest, key }); else this.dropMeta('digestAt');
     }
     const r = this.rows<{ at: number | null }>('SELECT MIN(at) AS at FROM (SELECT at FROM reminders UNION ALL SELECT at FROM outbox)')[0].at;
-    const timer = s.timer && !s.timer.left ? s.timer.end : Infinity;
-    const next = Math.min(r ?? Infinity, digest ?? Infinity, timer);
+    const next = Math.min(r ?? Infinity, digest ?? Infinity);
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, now + 5)); else await this.ctx.storage.deleteAlarm();
   }
 
@@ -426,7 +419,6 @@ export class Account extends DurableObject<Env> {
     const appUrl = this.env.APP_URL || '';
     const fired: { task: Task; line: MailLine }[] = [];
     let digest: Mail | null = null;
-    let rang: { title: string; body: string; taskId: string } | null = null;
 
     // Decide and record everything first. Nothing is sent twice if sending is interrupted.
     this.ctx.storage.transactionSync(() => {
@@ -439,14 +431,6 @@ export class Account extends DurableObject<Env> {
         fired.push({ task, line });
         if (s.pushReminders) this.sql.exec('INSERT INTO notices (at, title, body, task) VALUES (?, ?, ?, ?)', now, task.title, capital(line.when), id);
       }
-      if (s.timer && !s.timer.left && s.timer.end <= now) {
-        const t = s.timer, name = this.task(t.task)?.title;
-        const next = { ...s, timer: null };
-        const rev = this.logFocus(next, t, 0, now, this.rev()) + 1;
-        this.setMeta('settings', next); this.setMeta('settingsRev', rev); this.setMeta('rev', rev);
-        rang = t.rest ? { title: "Break's over", body: 'Ready for the next one?', taskId: '' } : { title: `${t.mins} minutes done`, body: name ? `Nice work on “${name}”. Take a break.` : 'Nice work. Take a break.', taskId: t.task };
-        if (s.pushReminders) this.sql.exec('INSERT INTO notices (at, title, body, task) VALUES (?, ?, ?, ?)', now, rang.title, rang.body, rang.taskId);
-      }
       this.sql.exec('DELETE FROM notices WHERE at < ? AND id < (SELECT MAX(id) FROM notices)', now - 7 * DAY);
       if (fired.length && s.emailReminders) this.queue(reminderMail(fired.map((f) => f.line), appUrl), now);
       const pinned = this.meta<{ at: number }>('digestAt');
@@ -457,10 +441,6 @@ export class Account extends DurableObject<Env> {
       }
     });
 
-    if (rang) {
-      this.broadcast({ t: 'changed', rev: this.rev() });
-      if (s.pushReminders) await this.pushAll(rang);
-    }
     if (fired.length && s.pushReminders) {
       this.broadcast({ t: 'notice' });
       await Promise.all(fired.map((f) => this.pushAll({ title: f.task.title, body: capital(f.line.when), taskId: f.task.id })));

@@ -1,6 +1,6 @@
 # OnTime
 
-A day, week and month planner with due dates, email reminders and notifications, plus a task board, notes, time blocking, checklists, habits, a focus timer, insights, search and a calendar link. It runs on Mac, Windows, Android, iPhone and the web, and every device updates within moments of a change.
+Tasks, projects, notes, mind maps and habits in one app, with a day, week and month calendar, a board, due dates, email reminders, notifications, search and a calendar link. It runs on Mac, Windows, Android, iPhone and the web, and every device updates within moments of a change.
 
 | Part | Where it lives |
 | --- | --- |
@@ -43,12 +43,16 @@ On each device, turn on **Settings > Notifications** and send yourself a test. O
 ## Handy to know
 
 - **Quick add** understands dates at the end of a task: `Send invoice tomorrow 3pm due fri #work !`, or `Write report tomorrow 9am for 1.5h`, or `Workshop friday 9am to 11:30am`, or `Water plants every week`.
-- **Shortcuts:** `/` search or run a command, `N` new task, `T` today, `D` `W` `M` day, week and month, `B` board, `F` focus, `I` insights, arrow keys to move back and forward.
+- **Shortcuts:** `/` search or run a command, `N` new task, `T` today, `D` `W` `M` day, week and month, `H` home, `B` board, `P` projects, `I` progress, arrow keys to move back and forward.
 - **Time blocking:** in the day and week views a task is as tall as the time it takes. Set when it starts and ends in the task, or drag its lower edge. Drag a task to move it, or click an empty time to add one.
 - **Details:** a task can hold a location (with a map link), a web link, people, a checklist and notes. They show in reminder emails and in the calendar link too.
+- **Home:** what is overdue, today, coming up, your habits, active projects and recent notes, on one screen.
+- **Projects:** one page for a project's tasks, notes, maps and links, with a due date and progress. Deleting a project keeps what was in it.
+- **Notes:** headings, lists, checklists and bold text, templates, and links between notes (type `[[`). Renaming a note updates the links to it.
+- **Map:** put ideas on cards, connect them, and explain each connection. Check cards off, turn them into tasks (ticking one ticks the other), and export the map as a picture or a text checklist.
+- **Board:** drag cards between To do, Doing and Done. On a phone, hold a card for a moment first.
 - **Colors:** a task uses its list's color unless you pick another one for it.
 - **Notes:** plain text that saves as you type. **Make line a task** turns the line you're on into a task and reads any date in it. If two devices edit the same note at the same moment, the last one saved wins.
-- **Focus timer:** the server keeps time, so it shows on every device and notifies you even if you close the one you started it on. Minutes add up per task and per day.
 - **Calendar link:** turn it on in Settings, then add the address to Google, Apple or Outlook calendar. It's one-way, and calendar apps can take hours to show changes. Anyone with the link can see your open tasks. Turn it off to cancel it.
 
 ## Changing and updating it

@@ -5,16 +5,6 @@ export type Repeat = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly'
 
 export interface Step { text: string; done: boolean }
 
-/** A running or paused focus session. It is a setting, so every device shows the same clock. */
-export interface Timer {
-  end: number;
-  mins: number;
-  rest: boolean;
-  task: string;
-  /** Milliseconds left while paused, otherwise 0. */
-  left: number;
-}
-
 export interface Habit {
   id: string;
   name: string;
@@ -28,9 +18,39 @@ export interface Habit {
 /** `mark` ticks or unticks single days, so two devices never overwrite each other's days. */
 export type HabitPatch = Partial<Pick<Habit, 'name' | 'list' | 'goal' | 'created'>> & { mark?: Record<string, boolean> };
 
-export interface Note { id: string; title: string; body: string; pinned: boolean; created: number; updated: number }
+/** Ties tasks, notes and maps together. Each of those holds the project's id. */
+export interface Project { id: string; title: string; about: string; color: number; /** 0 active, 1 on hold, 2 finished. */ status: number; due: string; links: { name: string; url: string }[]; created: number; updated: number }
+export type ProjectPatch = Partial<Omit<Project, 'id'>>;
+export const mergeProject = (id: string, old: Project | undefined, patch: ProjectPatch): Project => ({ title: '', about: '', color: 1, status: 0, due: '', links: [], created: 0, updated: 0, ...old, ...patch, id });
+
+export interface Note { id: string; title: string; body: string; /** A project's id, or ''. */ project: string; pinned: boolean; created: number; updated: number }
 export type NotePatch = Partial<Omit<Note, 'id'>>;
-export const mergeNote = (id: string, old: Note | undefined, patch: NotePatch): Note => ({ title: '', body: '', pinned: false, created: 0, updated: 0, ...old, ...patch, id });
+export const mergeNote = (id: string, old: Note | undefined, patch: NotePatch): Note => ({ title: '', body: '', project: '', pinned: false, created: 0, updated: 0, ...old, ...patch, id });
+
+/** A mind map: cards on a canvas and the connections between them. */
+export interface MapNode { x: number; y: number; text: string; color: number; done: boolean; /** The task made from it, or ''. Then the task's tick is the card's tick. */ task: string }
+export interface MapLink { a: string; b: string; text: string }
+export interface MindMap { id: string; title: string; project: string; created: number; updated: number; nodes: Record<string, MapNode>; links: Record<string, MapLink> }
+/** Cards and connections change one by one, so two devices can work on the same map. Null removes one. */
+export type MapPatch = Partial<Pick<MindMap, 'title' | 'project' | 'created' | 'updated'>> & { nodes?: Record<string, Partial<MapNode> | null>; links?: Record<string, Partial<MapLink> | null> };
+const NODE: MapNode = { x: 0, y: 0, text: '', color: 0, done: false, task: '' }, LINK: MapLink = { a: '', b: '', text: '' };
+export const MAP_NODES = 300, MAP_LINKS = 600;
+
+export function mergeMap(id: string, old: MindMap | undefined, patch: MapPatch): MindMap {
+  const { nodes: cards, links: lines, ...rest } = patch;
+  const next: MindMap = { title: '', project: '', created: 0, updated: 0, ...old, ...rest, id, nodes: { ...old?.nodes }, links: { ...old?.links } };
+  for (const [k, p] of Object.entries(cards ?? {})) {
+    if (p === null) delete next.nodes[k];
+    // Only a full card creates one, so a late move can't bring back a card another device deleted.
+    else if (next.nodes[k] || (p.text !== undefined && p.x !== undefined && Object.keys(next.nodes).length < MAP_NODES)) next.nodes[k] = { ...(next.nodes[k] ?? NODE), ...p };
+  }
+  for (const [k, p] of Object.entries(lines ?? {})) {
+    if (p === null) delete next.links[k];
+    else if (next.links[k] || (p.a && p.b && Object.keys(next.links).length < MAP_LINKS)) next.links[k] = { ...(next.links[k] ?? LINK), ...p };
+  }
+  for (const [k, l] of Object.entries(next.links)) if (!next.nodes[l.a] || !next.nodes[l.b]) delete next.links[k];
+  return next;
+}
 
 export function mergeHabit(id: string, old: Habit | undefined, patch: HabitPatch): Habit {
   const { mark, ...rest } = patch;
@@ -62,6 +82,8 @@ export interface Task {
   due: string;
   dueTime: string;
   priority: 0 | 1;
+  /** A project's id, or ''. */
+  project: string;
   /** Index into Settings.lists. */
   list: number;
   repeat: Repeat;
@@ -76,8 +98,6 @@ export interface Task {
   doing: boolean;
   /** The day of the month a monthly or yearly task belongs to, so the 31st comes back after February. 0 when unused. */
   monthDay: number;
-  /** Minutes focused on it. Counted by the server. */
-  focus: number;
   done: boolean;
   doneAt: number;
   created: number;
@@ -98,9 +118,6 @@ export interface Settings {
   defaultRemind: number[];
   /** Ask for an emailed code when signing in on a new device. */
   twoStep: boolean;
-  timer: Timer | null;
-  /** Minutes focused per day. Counted by the server. */
-  focus: Record<string, number>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -114,16 +131,14 @@ export const DEFAULT_SETTINGS: Settings = {
   digestTime: '07:00',
   defaultRemind: [0],
   twoStep: true,
-  timer: null,
-  focus: {},
 };
 
 export const EMPTY_TASK: Omit<Task, 'id'> = {
   title: '', notes: '', place: '', people: '', link: '', day: '', time: '', due: '', dueTime: '',
-  priority: 0, list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, monthDay: 0, focus: 0, done: false, doneAt: 0, created: 0,
+  priority: 0, project: '', list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, monthDay: 0, done: false, doneAt: 0, created: 0,
 };
 
-export type TaskPatch = Partial<Omit<Task, 'id' | 'focus'>>;
+export type TaskPatch = Partial<Omit<Task, 'id'>>;
 
 /** A link that is safe to open: web addresses only, with or without https. Anything else gives ''. */
 export function webLink(s: string): string {
@@ -140,7 +155,9 @@ export type Op =
   | { id: string; kind: 'task'; key: string; patch: TaskPatch | null }
   | { id: string; kind: 'habit'; key: string; patch: HabitPatch | null }
   | { id: string; kind: 'note'; key: string; patch: NotePatch | null }
-  | { id: string; kind: 'settings'; patch: Partial<Omit<Settings, 'focus'>> };
+  | { id: string; kind: 'map'; key: string; patch: MapPatch | null }
+  | { id: string; kind: 'project'; key: string; patch: ProjectPatch | null }
+  | { id: string; kind: 'settings'; patch: Partial<Settings> };
 
 export interface SyncRequest { since: number; ops: Op[]; noticesAfter?: number }
 export interface Notice { id: number; at: number; title: string; body: string; taskId: string }
@@ -151,6 +168,8 @@ export interface SyncResponse {
   tasks: Task[];
   habits: Habit[];
   notes: Note[];
+  maps: MindMap[];
+  projects: Project[];
   gone: string[];
   settings: Settings | null;
   rejected: string[];

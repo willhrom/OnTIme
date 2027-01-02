@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeNote } from '../../shared/types.ts';
-import type { Habit, HabitPatch, Note, NotePatch, Notice, Op, Settings, Task, TaskPatch } from '../../shared/types.ts';
+import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject } from '../../shared/types.ts';
+import type { Habit, HabitPatch, MapPatch, MindMap, Note, NotePatch, Notice, Op, Project, ProjectPatch, Settings, Task, TaskPatch } from '../../shared/types.ts';
 import { addDays, dayDiff, localDate, nextDate } from '../../shared/time.ts';
 import { API, ApiError, api } from './auth.ts';
 
@@ -8,7 +8,7 @@ import { API, ApiError, api } from './auth.ts';
  * Offline-first. `base` is what the server last confirmed; edits wait as separate ops and are
  * laid over it, so the screen updates instantly and nothing is lost without a connection.
  */
-interface Base { rev: number; tasks: Record<string, Task>; habits: Record<string, Habit>; notes: Record<string, Note>; settings: Settings }
+interface Base { rev: number; tasks: Record<string, Task>; habits: Record<string, Habit>; notes: Record<string, Note>; maps: Record<string, MindMap>; projects: Record<string, Project>; settings: Settings }
 interface Session { token: string; email: string }
 type Status = 'live' | 'connecting' | 'offline';
 
@@ -23,13 +23,15 @@ const write = (k: string, v: unknown): boolean => {
   }
 };
 const opKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(P + 'op.')).sort();
-const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export const demo = new URLSearchParams(location.search).has('demo');
-const emptyBase = (): Base => ({ rev: 0, tasks: {}, habits: {}, notes: {}, settings: { ...DEFAULT_SETTINGS, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+const emptyBase = (): Base => ({ rev: 0, tasks: {}, habits: {}, notes: {}, maps: {}, projects: {}, settings: { ...DEFAULT_SETTINGS, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
 
 let session = demo ? { token: '', email: 'demo' } : read<Session>('session');
 let base = (demo ? null : read<Base>('base')) ?? emptyBase();
+// A copy saved before maps and projects existed: fetch everything once, in case another device already made some.
+if (!base.maps || !base.projects) base = { ...emptyBase(), ...base, rev: 0 };
 let ops: Op[] = demo ? [] : opKeys().map((k) => read<Op>(k.slice(P.length))!).filter(Boolean);
 /** Changes that didn't fit in storage and live only in memory until they're sent. */
 const unsaved = new Set<string>();
@@ -41,7 +43,7 @@ const listeners = new Set<() => void>();
 const noticeHandlers = new Set<(n: Notice) => void>();
 
 function compute() {
-  const tasks = { ...base.tasks }, habits = { ...base.habits }, notes = { ...base.notes };
+  const tasks = { ...base.tasks }, habits = { ...base.habits }, notes = { ...base.notes }, maps = { ...base.maps }, projects = { ...base.projects };
   let settings = { ...DEFAULT_SETTINGS, ...base.settings };
   for (const op of ops) {
     if (op.kind === 'settings') settings = { ...settings, ...op.patch };
@@ -53,10 +55,18 @@ function compute() {
       if (op.patch === null) delete notes[op.key];
       else if (notes[op.key] || op.patch.created) notes[op.key] = mergeNote(op.key, notes[op.key], op.patch);
     }
+    else if (op.kind === 'map') {
+      if (op.patch === null) delete maps[op.key];
+      else if (maps[op.key] || op.patch.created) maps[op.key] = mergeMap(op.key, maps[op.key], op.patch);
+    }
+    else if (op.kind === 'project') {
+      if (op.patch === null) delete projects[op.key];
+      else if (projects[op.key] || op.patch.created) projects[op.key] = mergeProject(op.key, projects[op.key], op.patch);
+    }
     else if (op.patch === null) delete tasks[op.key];
     else if (tasks[op.key] || op.patch.title) tasks[op.key] = { ...EMPTY_TASK, ...tasks[op.key], ...op.patch, id: op.key };
   }
-  return { session, status, settings, tasks: Object.values(tasks), byId: tasks, habits: Object.values(habits).sort((a, b) => a.created - b.created), notes: Object.values(notes).sort((a, b) => +b.pinned - +a.pinned || b.updated - a.updated), waiting: ops.length, toasts, today: localDate(Date.now(), settings.tz) };
+  return { session, status, settings, tasks: Object.values(tasks), byId: tasks, habits: Object.values(habits).sort((a, b) => a.created - b.created), notes: Object.values(notes).sort((a, b) => +b.pinned - +a.pinned || b.updated - a.updated), maps: Object.values(maps).sort((a, b) => b.created - a.created), projects: Object.values(projects).sort((a, b) => a.status - b.status || a.created - b.created), projectById: projects, waiting: ops.length, toasts, today: localDate(Date.now(), settings.tz) };
 }
 export type View = ReturnType<typeof compute>;
 function emit() { view = compute(); for (const l of listeners) l(); }
@@ -115,20 +125,26 @@ export function removeHabit(h: Habit) {
     for (let i = 0; i < days.length; i += 60) editHabit(id, { mark: Object.fromEntries(days.slice(i, i + 60).map((d) => [d, true])) });
   });
 }
-// The server rings the bell, so a focus session ends on time even if this device is asleep.
 export const editNote = (id: string, patch: NotePatch) => push({ id: newId(), kind: 'note', key: id, patch: { ...patch, updated: Date.now() } });
 export function addNote(patch: NotePatch = {}) { const id = newId(); editNote(id, { ...patch, created: Date.now() }); return id; }
 export function removeNote(n: Note) {
   push({ id: newId(), kind: 'note', key: n.id, patch: null });
   say(`Deleted “${short(n.title || 'Untitled')}”`, 'Undo', () => { const { id, ...rest } = n; editNote(id, rest); });
 }
-export function startTimer(mins: number, rest: boolean, task = '') { if (task && !view.byId[task]?.doing) editTask(task, { doing: true }); editSettings({ timer: { end: Date.now() + mins * 60000, mins, rest, task, left: 0 } }); }
-export const stopTimer = () => editSettings({ timer: null });
-export function pauseTimer() {
-  const t = view.settings.timer;
-  if (t) editSettings({ timer: t.left ? { ...t, end: Date.now() + t.left, left: 0 } : { ...t, left: Math.max(1000, t.end - Date.now()) } });
+export const editMap = (id: string, patch: MapPatch) => push({ id: newId(), kind: 'map', key: id, patch: { ...patch, updated: Date.now() } });
+export function addMap(patch: MapPatch = {}) { const id = newId(); editMap(id, { ...patch, created: Date.now() }); return id; }
+export function removeMap(m: MindMap) {
+  push({ id: newId(), kind: 'map', key: m.id, patch: null });
+  say(`Deleted “${short(m.title || 'Untitled map')}”`, 'Undo', () => { const { id, ...rest } = m; editMap(id, rest); });
 }
-export const editSettings = (patch: Partial<Omit<Settings, 'focus'>>) => push({ id: newId(), kind: 'settings', patch });
+export const editProject = (id: string, patch: ProjectPatch) => push({ id: newId(), kind: 'project', key: id, patch: { ...patch, updated: Date.now() } });
+export function addProject(patch: ProjectPatch = {}) { const id = newId(); editProject(id, { color: 1 + (Object.keys(view.projectById).length % 5), ...patch, created: Date.now() }); return id; }
+/** What was in it stays, just without a project. */
+export function removeProject(p: Project) {
+  push({ id: newId(), kind: 'project', key: p.id, patch: null });
+  say(`Deleted “${short(p.title || 'Untitled project')}”. Its tasks and notes are kept.`, 'Undo', () => { const { id, ...rest } = p; editProject(id, rest); });
+}
+export const editSettings = (patch: Partial<Settings>) => push({ id: newId(), kind: 'settings', patch });
 export const short = (s: string) => (s.length > 40 ? s.slice(0, 38) + '…' : s);
 
 const nextId = (id: string) => { const [a, n] = id.split('~'); return `${a}~${(+n || 0) + 1}`; };
@@ -142,7 +158,7 @@ export function setDone(t: Task, done: boolean) {
       const want = t.monthDay || +main.slice(8);
       let to = nextDate(main, t.repeat, want);
       while (to < view.today) to = nextDate(to, t.repeat, want);
-      const shift = dayDiff(to, main), { id: _, focus: _f, ...rest } = t;
+      const shift = dayDiff(to, main), { id: _, ...rest } = t;
       list.push(taskOp(nextId(t.id), { ...rest, monthDay: t.repeat === 'monthly' || t.repeat === 'yearly' ? want : 0, day: t.day && addDays(t.day, shift), due: t.due && addDays(t.due, shift), steps: t.steps.map((x) => ({ ...x, done: false })), doing: false, done: false, doneAt: 0, created: Date.now() }));
     } else if (!done && next && !next.done) list.push(taskOp(next.id, null));
   }
@@ -177,8 +193,12 @@ async function sync() {
     for (const h of r.habits) habits[h.id] = h;
     const notes = r.full ? {} : { ...base.notes };
     for (const n of r.notes) notes[n.id] = n;
-    for (const id of r.gone) { delete tasks[id]; delete habits[id]; delete notes[id]; }
-    if (!stale) base = { rev: r.rev, tasks, habits, notes, settings: r.settings ?? base.settings };
+    const maps = r.full ? {} : { ...base.maps };
+    for (const m of r.maps ?? []) maps[m.id] = m;
+    const projects = r.full ? {} : { ...base.projects };
+    for (const p of r.projects ?? []) projects[p.id] = p;
+    for (const id of r.gone) { delete projects[id]; delete tasks[id]; delete habits[id]; delete notes[id]; delete maps[id]; }
+    if (!stale) base = { rev: r.rev, tasks, habits, notes, maps, projects, settings: r.settings ?? base.settings };
     if (!stale) write('base', base);
     const sent = new Set(sending.map((o) => o.id));
     for (const k of opKeys()) if (sent.has(k.slice(k.lastIndexOf('.') + 1))) localStorage.removeItem(k);
@@ -257,7 +277,7 @@ export function boot() {
     if (!e.key?.startsWith(P)) return;
     const s = read<Session>('session');
     if (s?.token !== session?.token) { location.reload(); return; }
-    if (e.key === P + 'base') { const b = read<Base>('base'); if (b && b.rev > base.rev) base = b; }
+    if (e.key === P + 'base') { const b = read<Base>('base'); if (b && b.projects && b.rev > base.rev) base = b; }
     ops = [...opKeys().map((k) => read<Op>(k.slice(P.length))!).filter(Boolean), ...ops.filter((o) => unsaved.has(o.id))];
     emit();
   });
@@ -280,4 +300,4 @@ export function forget() {
   const s = ws; ws = null; clearTimeout(retry); s?.close();
   emit();
 }
-export function loadDemo(tasks: Task[], habits: Habit[], notes: Note[], focus: Record<string, number>) { const e = emptyBase(); base = { ...e, rev: 1, settings: { ...e.settings, focus }, habits: Object.fromEntries(habits.map((h) => [h.id, h])), notes: Object.fromEntries(notes.map((n) => [n.id, n])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])) }; emit(); }
+export function loadDemo(tasks: Task[], habits: Habit[], notes: Note[], maps: MindMap[], projects: Project[]) { const e = emptyBase(); base = { ...e, rev: 1, projects: Object.fromEntries(projects.map((p) => [p.id, p])), maps: Object.fromEntries(maps.map((m) => [m.id, m])), habits: Object.fromEntries(habits.map((h) => [h.id, h])), notes: Object.fromEntries(notes.map((n) => [n.id, n])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])) }; emit(); }

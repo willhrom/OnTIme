@@ -1,5 +1,5 @@
 import { COLORS } from '../../shared/types.ts';
-import type { Habit, Settings, Task } from '../../shared/types.ts';
+import type { Habit, MapLink, MapNode, MindMap, Settings, Task } from '../../shared/types.ts';
 import { addDays, dayDiff, nextDate, weekStartOf } from '../../shared/time.ts';
 
 export interface Item { task: Task; kind: 'plan' | 'due' | 'ghost'; time: string }
@@ -40,6 +40,9 @@ export function streak(h: Habit, today: string, weekStart: Settings['weekStart']
   for (let d = met(w) ? w : addDays(w, -7); met(d); d = addDays(d, -7)) n++;
   return n > 1 ? `${n} weeks in a row` : '';
 }
+/** Minutes still to do. */
+export const load = (items: Item[]) => items.reduce((n, i) => n + (i.kind === 'plan' && !i.task.done ? i.task.mins || 0 : 0), 0);
+export const progress = (tasks: Task[], project: string) => { const mine = tasks.filter((t) => t.project === project); return { done: mine.filter((t) => t.done).length, total: mine.length }; };
 export const spent = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
 
 /** The color class of a task: its own, or its list's. */
@@ -65,3 +68,33 @@ export const remindWords = (m: number, timed: boolean) =>
   m === 0 ? (timed ? 'At the time' : 'That morning') : m % 10080 === 0 ? `${m / 10080} ${m === 10080 ? 'week' : 'weeks'} before`
     : m % 1440 === 0 ? `${m / 1440} ${m === 1440 ? 'day' : 'days'} before` : m % 60 === 0 ? `${m / 60} ${m === 60 ? 'hour' : 'hours'} before` : `${m} min before`;
 export const REPEATS = { '': 'Never', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' } as const;
+
+// ---- maps ----
+/** A card made into a task follows the task. */
+export const cardDone = (n: MapNode, byId: Record<string, Task>) => byId[n.task]?.done ?? n.done;
+
+/** The map as a checklist, nested by connection. Links that don't fit the nesting are named on their own line. */
+export function outline(map: MindMap, byId: Record<string, Task>): string {
+  const ids = Object.keys(map.nodes), links = Object.values(map.links), one = (t: string) => t.replace(/\s+/g, ' ').trim() || 'Empty card';
+  const count = (id: string) => links.filter((l) => l.a === id || l.b === id).length, other = (l: MapLink, id: string) => (l.a === id ? l.b : l.a);
+  const under: Record<string, MapLink[]> = {}, seen = new Set<string>(), used = new Set<MapLink>(), tops: string[] = [];
+  // Level by level, so everything sits as close to the top as its connections allow.
+  const roots = ids.filter((id) => !links.some((l) => l.b === id)).sort((a, b) => count(b) - count(a));
+  for (const top of [...roots, ...ids]) {
+    if (seen.has(top)) continue;
+    seen.add(top); tops.push(top);
+    for (const queue = [top]; queue.length;) {
+      const id = queue.shift()!;
+      under[id] = links.filter((l) => { if ((l.a !== id && l.b !== id) || seen.has(other(l, id))) return false; seen.add(other(l, id)); used.add(l); queue.push(other(l, id)); return true; });
+    }
+  }
+  const out = [map.title || 'Untitled map', ''];
+  const write = (id: string, depth: number, why: string) => {
+    const n = map.nodes[id], pad = '  '.repeat(depth);
+    out.push(`${pad}- [${cardDone(n, byId) ? 'x' : ' '}] ${one(n.text)}${why ? ` (${one(why)})` : ''}`);
+    for (const l of links) if (l.a === id && !used.has(l)) out.push(`${pad}  Also connects to ${one(map.nodes[l.b].text)}${l.text ? `: ${one(l.text)}` : ''}`);
+    for (const l of under[id]) write(other(l, id), depth + 1, l.text);
+  };
+  for (const id of tops) write(id, 0, '');
+  return out.join('\n') + '\n';
+}

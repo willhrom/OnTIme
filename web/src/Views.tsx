@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Task } from '../../shared/types.ts';
 import { addDays, addMonths, localTime, weekStartOf, weekday } from '../../shared/time.ts';
 import type { Draft, Mode } from './App.tsx';
-import { addTask, editHabit, editTask, say, setDone } from './store.ts';
+import { addTask, editTask, setDone } from './store.ts';
 import type { View } from './store.ts';
-import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, leftOver, monthName, range, relDay, spent } from './plan.ts';
+import { clock, dateShort, dayName, dayNum, dayShort, ink, isLate, layout, load, monthName, range, relDay, spent } from './plan.ts';
 import type { Item } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
 import { Icon } from './Icon.tsx';
@@ -28,12 +28,12 @@ function drop(place: Common['place'], day: string) {
   };
 }
 
-export function TaskRow({ s, item, open, date }: { s: View; item: Item; open: (t: Task) => void; date?: boolean }) {
+export function TaskRow({ s, item, open, date, still, tag, inside }: { s: View; item: Item; open: (t: Task) => void; date?: boolean; still?: boolean; /** Shows its project, as `date` does too unless it is `inside` that project's page. */ tag?: boolean; inside?: boolean }) {
   const { task: t, kind, time } = item;
   const late = isLate(t, s.today);
   const showDue = t.due && kind !== 'due' && t.due !== t.day;
   return (
-    <div class={`task ${kind} ${t.done ? 'done' : ''} ${ink(t)}`} draggable={kind !== 'ghost'}
+    <div class={`task ${kind} ${t.done ? 'done' : ''} ${ink(t)}`} draggable={kind !== 'ghost' && !still}
       onDragStart={(e) => {
         e.dataTransfer!.setData('text/ontime', t.id); e.dataTransfer!.effectAllowed = 'move';
         const slot = e.currentTarget.closest('.slot'); grabbed = slot ? (e.clientY - slot.getBoundingClientRect().top) / PX : 0;
@@ -51,6 +51,7 @@ export function TaskRow({ s, item, open, date }: { s: View; item: Item; open: (t
           {t.repeat && kind !== 'ghost' && <Icon n="repeat" />}
           {t.remind.length > 0 && !t.done && kind !== 'ghost' && <Icon n="bell" />}
           {t.mins > 0 && !time && kind !== 'due' && <span>{spent(t.mins)}</span>}
+          {(date || tag) && !inside && s.projectById[t.project] && <span class="flag"><Icon n="folder" />{s.projectById[t.project].title || 'Untitled project'}</span>}
           {t.place && kind !== 'due' && <span class="flag where"><Icon n="place" />{t.place}</span>}
           {t.link && <Icon n="link" />}
           {t.people && <Icon n="people" />}
@@ -72,9 +73,6 @@ function AddLine({ s, day, time = '' }: { s: View; day: string; time?: string })
     setText('');
   }}><input value={text} maxLength={500} onInput={(e) => setText(e.currentTarget.value)} placeholder="Add" aria-label={`Add a task on ${dayName(day)} ${dateShort(day)}`} enterkeyhint="done" autocomplete="off" /></form>;
 }
-
-/** Estimated minutes still to do. */
-const load = (items: Item[]) => items.reduce((n, i) => n + (i.kind === 'plan' && !i.task.done ? i.task.mins || 0 : 0), 0);
 
 /** True on phones, and keeps up when the window changes. */
 function useNarrow() {
@@ -222,26 +220,14 @@ function DayStrip({ s, date, go }: Pick<Common, 's' | 'go'> & { date: string }) 
 export function DayView({ s, date, open, place, go, create }: Common & { date: string }) {
   const items = layout(s.tasks, date, date).get(date)!;
   const timed = items.filter((i) => i.time), loose = items.filter((i) => !i.time);
-  const old = date === s.today ? leftOver(s.tasks, s.today).sort((a, b) => (a.day || a.due).localeCompare(b.day || b.due)) : [];
   const real = items.filter((i) => i.kind !== 'ghost'), left = real.filter((i) => !i.task.done).length, mins = load(items);
-  const moveAll = () => {
-    const undo = old.map((t) => ({ id: t.id, day: t.day }));
-    old.forEach((t) => editTask(t.id, { day: s.today }));
-    say(`Moved ${old.length} ${old.length === 1 ? 'task' : 'tasks'} to today`, 'Undo', () => undo.forEach((u) => editTask(u.id, { day: u.day })));
-  };
   return (
     <div class="day">
       <DayStrip s={s} date={date} go={go} />
       <div class="day-lists" {...drop(place, date)}>
         <div class="big"><p>{relDay(date, s.today) === 'today' ? 'Today' : dayName(date)}<span>{left ? `${left} to do${mins ? `, ${spent(mins)} planned` : ''}` : real.length ? 'All done' : 'Nothing planned'}</span></p>
           {real.length > 0 && <div class="meter" role="img" aria-label={`${real.length - left} of ${real.length} done`}><i style={{ width: `${((real.length - left) / real.length) * 100}%` }} /></div>}</div>
-        {old.length > 0 && <section><h2>Left over<button class="quiet" onClick={moveAll}>Move all to today</button></h2>
-          {old.map((t) => <TaskRow key={t.id} s={s} open={open} date item={{ task: t, kind: t.day ? 'plan' : 'due', time: '' }} />)}</section>}
         <section><h2>Any time</h2>{loose.map((i) => <TaskRow key={i.task.id + i.kind} s={s} item={i} open={open} />)}<AddLine s={s} day={date} /></section>
-        {s.habits.length > 0 && date <= s.today && <section><h2>Habits<button class="quiet" onClick={() => go('tools')}>See the week</button></h2>
-          {s.habits.map((h) => <div class={`task l${h.list % 5} ${h.log[date] ? 'done' : ''}`} key={h.id}>
-            <button class="tick" role="checkbox" aria-checked={!!h.log[date]} aria-label={`Done: ${h.name}`} onClick={() => editHabit(h.id, { mark: { [date]: !h.log[date] } })}><Icon n="tick" /></button>
-            <span class="what"><span class="title">{h.name}</span></span></div>)}</section>}
       </div>
       <div class="grid-scroll"><TimeGrid s={s} date={date} items={timed} open={open} place={place} create={create} /></div>
     </div>
@@ -280,7 +266,6 @@ export function Side({ s, date, mode, open, place, go }: Common & { date: string
   const from = weekStartOf(month, s.settings.weekStart), days = layout(s.tasks, from, addDays(from, 41));
   const week = weekStartOf(date, s.settings.weekStart);
   const later = s.tasks.filter((t) => !t.day && !t.due && !t.done).sort((a, b) => b.priority - a.priority || b.created - a.created);
-  const due = s.tasks.filter((t) => t.due && !t.done && t.due <= addDays(s.today, 14)).sort((a, b) => (a.due + a.dueTime).localeCompare(b.due + b.dueTime));
   return (
     <>
       <div class="mini">
@@ -293,10 +278,7 @@ export function Side({ s, date, mode, open, place, go }: Common & { date: string
             class={`${tone(d)} ${d === s.today ? 'today' : ''} ${d.slice(0, 7) !== month.slice(0, 7) ? 'out' : ''} ${mode === 'week' && d >= week && d <= addDays(week, 6) ? 'inweek' : ''} ${mode !== 'week' && d === date ? 'inweek' : ''} ${items.some((i) => !i.task.done) ? 'has' : ''}`}>{dayNum(d)}</button>)}
         </div>
       </div>
-      <section><h2>Due soon</h2>
-        {due.slice(0, 4).map((t) => <TaskRow key={t.id} s={s} open={open} date item={{ task: t, kind: 'due', time: '' }} />)}
-        {!due.length && <p class="empty">Nothing due in the next two weeks.</p>}</section>
-      <section class="unscheduled" {...drop(place, '')}><h2>Unscheduled</h2>
+      <section class="unscheduled" {...drop(place, '')}><h2>No date</h2>
         {later.map((t) => <TaskRow key={t.id} s={s} open={open} item={{ task: t, kind: 'plan', time: '' }} />)}
         {!later.length && <p class="empty">Tasks without a date wait here. Drag one onto a day to plan it.</p>}</section>
     </>

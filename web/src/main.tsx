@@ -10,5 +10,5 @@ if (theme) document.documentElement.dataset.theme = theme;
 // Refuse to run inside someone else's page.
 if (window.top === window.self) {
   const start = () => { boot(); render(<App />, document.getElementById('app')!); };
-  if (demo) import('./demo.ts').then((d) => { loadDemo(d.sample(), d.habits(), d.notes(), d.focusLog()); start(); }); else start();
+  if (demo) import('./demo.ts').then((d) => { loadDemo(d.sample(), d.habits(), d.notes(), d.maps(), d.projects()); start(); }); else start();
 }

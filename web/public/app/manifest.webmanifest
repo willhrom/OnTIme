@@ -1,6 +1,6 @@
 {
   "id": "ontime", "name": "OnTime", "short_name": "OnTime",
-  "description": "Your week, your day and what's due, on every device.",
+  "description": "Tasks, projects, notes, maps and habits, on every device.",
   "start_url": "./", "scope": "./", "display": "standalone",
   "background_color": "#ffffff", "theme_color": "#ffffff", "categories": ["productivity"],
   "icons": [
