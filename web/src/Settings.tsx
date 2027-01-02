@@ -3,6 +3,8 @@ import type { SessionInfo } from '../../shared/types.ts';
 import { API, api, deriveKey } from './auth.ts';
 import { Panel } from './Editor.tsx';
 import { paintBar } from './native.ts';
+import { FILES_TOTAL } from '../../shared/types.ts';
+import { fileSize } from './Files.tsx';
 import { Pick, TimePick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 import { autostart, checkUpdate, desktop, ios, notifyOff, notifyOn, notifyState, testNotify } from './native.ts';
@@ -58,7 +60,7 @@ export function SettingsPanel({ close }: { close: () => void }) {
   };
   const exportAll = () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported: new Date().toISOString(), settings: c, tasks: s.tasks, habits: s.habits, notes: s.notes, maps: s.maps, projects: s.projects }, null, 2)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported: new Date().toISOString(), settings: c, tasks: s.tasks, habits: s.habits, notes: s.notes, maps: s.maps, projects: s.projects, files: s.files }, null, 2)], { type: 'application/json' }));
     a.download = `ontime-${s.today}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -118,7 +120,8 @@ export function SettingsPanel({ close }: { close: () => void }) {
           <section><Switch label="Calendar link" hint="Shows your open tasks in Google, Apple or Outlook calendar." on={!!feed} set={(v) => attempt(async () => setFeed((await api.setFeed(token, v)).key))} />
             {feed && <><div class="feed"><input readOnly aria-label="Calendar link address" value={`${API}/calendar/${feed}.ics`} onFocus={(e) => e.currentTarget.select()} /><span class="picks"><button onClick={() => attempt(() => navigator.clipboard.writeText(`${API}/calendar/${feed}.ics`), 'Calendar link copied.')}>Copy</button></span></div>
               <p class="hint">In your calendar app, add a calendar by URL and paste this. Anyone with the link can see your open tasks, so keep it private. Turning it off and on makes a new link. Calendar apps can take hours to show changes.</p></>}</section>
-          <section><div class="row"><span>Your data<small>Everything in OnTime, in one file</small></span><button class="quiet" onClick={exportAll}>Download</button></div>
+          <section><div class="row"><span>Your data<small>Everything you've written, in one file. Uploaded files are saved one by one.</small></span><button class="quiet" onClick={exportAll}>Download</button></div>
+            <div class="row"><span>File storage<small>{s.files.length} {s.files.length === 1 ? 'file' : 'files'}</small></span><span>{fileSize(s.files.reduce((n, f) => n + f.size, 0))} of {fileSize(FILES_TOTAL)}</span></div>
             <div class="row"><span>Delete account<small>Removes everything, on every device</small></span>{ask !== 'delete' && <button class="quiet danger" onClick={() => { setAsk('delete'); setError(''); }}>Delete</button>}</div>{confirmForm}</section>
         </>}
         </div>

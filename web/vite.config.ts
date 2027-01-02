@@ -25,7 +25,7 @@ function finish(): Plugin {
       const connect = ctx.path.includes('app/') ? `'self' ${apiSources}` : 'https://api.github.com';
       return [{
         tag: 'meta', injectTo: 'head-prepend',
-        attrs: { 'http-equiv': 'Content-Security-Policy', content: `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ${connect}; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'` },
+        attrs: { 'http-equiv': 'Content-Security-Policy', content: `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src ${connect}; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'` },
       }];
     },
     generateBundle(_o, bundle) {

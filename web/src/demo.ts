@@ -1,5 +1,5 @@
 import { EMPTY_TASK } from '../../shared/types.ts';
-import type { MindMap, Project } from '../../shared/types.ts';
+import type { MindMap, Project, StoredFile } from '../../shared/types.ts';
 import type { Habit, Note, Task } from '../../shared/types.ts';
 import { addDays, weekday, weekStartOf, zoned } from '../../shared/time.ts';
 import { state } from './store.ts';
@@ -62,10 +62,10 @@ export function notes(): Note[] {
 }
 
 export function maps(): MindMap[] {
-  const n = (x: number, y: number, text: string, color: number, done = false) => ({ x, y, text, color, done, task: '' });
+  const n = (x: number, y: number, text: string, color: number, done = false, doc = '') => ({ x, y, text, color, done, task: '', doc });
   return [{
     id: 'demo-map-1', title: 'Booking page launch', project: 'demo-proj-1', created: 1, updated: Date.now() - 864e5,
-    nodes: { launch: n(0, 0, 'Launch the new booking page', 1), copy00: n(-290, -130, 'Write the copy', 4, true), testing: n(290, -130, 'Test on phones', 3), refund: n(-290, 130, 'Refund wording', 2), budget: n(290, 130, 'Ad budget', 9), mailing: n(0, 230, 'Email past guests', 5) },
+    nodes: { launch: n(0, 0, 'Launch the new booking page', 1), copy00: n(-290, -130, 'Write the copy', 4, true, 'note:demo-note-1'), testing: n(290, -130, 'Test on phones', 3), refund: n(-290, 130, 'Refund wording', 2), budget: n(290, 130, 'Ad budget', 9, false, 'file:demo-file-1'), mailing: n(0, 230, 'Email past guests', 5) },
     links: { link01: { a: 'launch', b: 'copy00', text: 'Sam owns this' }, link02: { a: 'launch', b: 'testing', text: 'needs two weeks' }, link03: { a: 'launch', b: 'refund', text: '' }, link04: { a: 'launch', b: 'budget', text: 'decides the date' }, link05: { a: 'launch', b: 'mailing', text: '' }, link06: { a: 'budget', b: 'mailing', text: 'cheaper than ads' } },
   }];
 }
@@ -76,3 +76,4 @@ export function projects(): Project[] {
     { ...p, id: 'demo-proj-2', title: 'Flat makeover', about: '', color: 3, created: 2 },
   ];
 }
+export function files(): StoredFile[] { return [{ id: 'demo-file-1', name: 'Launch budget.txt', size: 22, project: 'demo-proj-1', created: 1, updated: 1 }]; }

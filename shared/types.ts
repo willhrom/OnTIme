@@ -23,17 +23,23 @@ export interface Project { id: string; title: string; about: string; color: numb
 export type ProjectPatch = Partial<Omit<Project, 'id'>>;
 export const mergeProject = (id: string, old: Project | undefined, patch: ProjectPatch): Project => ({ title: '', about: '', color: 1, status: 0, due: '', links: [], created: 0, updated: 0, ...old, ...patch, id });
 
+/** A stored file's label. Its bytes are kept apart, in pieces of FILE_PART, and fetched only when opened. */
+export interface StoredFile { id: string; name: string; size: number; project: string; created: number; updated: number }
+export type FilePatch = Partial<Pick<StoredFile, 'name' | 'project' | 'updated'>>;
+// Cloudflare's free plan stores 5 GB. Stopping at 4 keeps room for everything else, so files can never block a task from saving.
+export const FILE_PART = 1 << 20, FILE_MAX = 25 * FILE_PART, FILES_TOTAL = 4096 * FILE_PART;
+
 export interface Note { id: string; title: string; body: string; /** A project's id, or ''. */ project: string; pinned: boolean; created: number; updated: number }
 export type NotePatch = Partial<Omit<Note, 'id'>>;
 export const mergeNote = (id: string, old: Note | undefined, patch: NotePatch): Note => ({ title: '', body: '', project: '', pinned: false, created: 0, updated: 0, ...old, ...patch, id });
 
 /** A mind map: cards on a canvas and the connections between them. */
-export interface MapNode { x: number; y: number; text: string; color: number; done: boolean; /** The task made from it, or ''. Then the task's tick is the card's tick. */ task: string }
+export interface MapNode { x: number; y: number; text: string; color: number; done: boolean; /** The task made from it, or ''. Then the task's tick is the card's tick. */ task: string; /** An attached document, like `note:id` or `file:id`, or ''. */ doc: string }
 export interface MapLink { a: string; b: string; text: string }
 export interface MindMap { id: string; title: string; project: string; created: number; updated: number; nodes: Record<string, MapNode>; links: Record<string, MapLink> }
 /** Cards and connections change one by one, so two devices can work on the same map. Null removes one. */
 export type MapPatch = Partial<Pick<MindMap, 'title' | 'project' | 'created' | 'updated'>> & { nodes?: Record<string, Partial<MapNode> | null>; links?: Record<string, Partial<MapLink> | null> };
-const NODE: MapNode = { x: 0, y: 0, text: '', color: 0, done: false, task: '' }, LINK: MapLink = { a: '', b: '', text: '' };
+const NODE: MapNode = { x: 0, y: 0, text: '', color: 0, done: false, task: '', doc: '' }, LINK: MapLink = { a: '', b: '', text: '' };
 export const MAP_NODES = 300, MAP_LINKS = 600;
 
 export function mergeMap(id: string, old: MindMap | undefined, patch: MapPatch): MindMap {
@@ -96,6 +102,8 @@ export interface Task {
   mins: number;
   /** In progress, for the board. */
   doing: boolean;
+  /** The start (day and time) it was moved back to To do from, so that start doesn't move it to Doing again. */
+  hold: string;
   /** The day of the month a monthly or yearly task belongs to, so the 31st comes back after February. 0 when unused. */
   monthDay: number;
   done: boolean;
@@ -135,7 +143,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const EMPTY_TASK: Omit<Task, 'id'> = {
   title: '', notes: '', place: '', people: '', link: '', day: '', time: '', due: '', dueTime: '',
-  priority: 0, project: '', list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, monthDay: 0, done: false, doneAt: 0, created: 0,
+  priority: 0, project: '', list: 0, repeat: '', remind: [], steps: [], color: 0, mins: 0, doing: false, hold: '', monthDay: 0, done: false, doneAt: 0, created: 0,
 };
 
 export type TaskPatch = Partial<Omit<Task, 'id'>>;
@@ -157,6 +165,7 @@ export type Op =
   | { id: string; kind: 'note'; key: string; patch: NotePatch | null }
   | { id: string; kind: 'map'; key: string; patch: MapPatch | null }
   | { id: string; kind: 'project'; key: string; patch: ProjectPatch | null }
+  | { id: string; kind: 'file'; key: string; patch: FilePatch | null }
   | { id: string; kind: 'settings'; patch: Partial<Settings> };
 
 export interface SyncRequest { since: number; ops: Op[]; noticesAfter?: number }
@@ -170,6 +179,7 @@ export interface SyncResponse {
   notes: Note[];
   maps: MindMap[];
   projects: Project[];
+  files: StoredFile[];
   gone: string[];
   settings: Settings | null;
   rejected: string[];

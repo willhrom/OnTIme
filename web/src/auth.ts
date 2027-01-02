@@ -21,6 +21,17 @@ async function request<T>(path: string, token: string | null, body?: unknown): P
   return data as T;
 }
 
+/** One piece of a file, up or down. Slow connections get two minutes for each. */
+async function piece(token: string, id: string, n: number, body?: Blob): Promise<Response> {
+  for (let tries = 0; ; tries++) {
+    let res: Response | null = null;
+    try { res = await fetch(`${API}/files/${id}/${n}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) }, body, credentials: 'omit', signal: AbortSignal.timeout(120_000) }); } catch { /* tried again below */ }
+    if (res?.ok) return res;
+    if (tries >= 3 || (res && res.status !== 429 && res.status < 500)) throw new ApiError(res?.status ?? 0, res ? (await res.json().catch(() => ({}))).error || 'Something went wrong. Try again.' : "Can't reach the server. Check your connection and try again.");
+    await new Promise((r) => setTimeout(r, res?.status === 429 ? 8000 : 1500 * (tries + 1)));
+  }
+}
+
 /**
  * Stretches the password on this device, so the password itself never leaves it.
  * The server only ever sees (and stores a salted hash of) the result.
@@ -40,6 +51,9 @@ export const api = {
   login: (email: string, authKey: string, label: string, code?: string) =>
     request<{ token?: string; needCode?: true }>('/auth/login', null, { email, authKey, label, code }),
   sync: (t: string, b: SyncRequest) => request<SyncResponse>('/sync', t, b),
+  newFile: (t: string, f: { id: string; name: string; size: number; project: string }) => request<Ok>('/files', t, f),
+  putPart: (t: string, id: string, n: number, bytes: Blob) => piece(t, id, n, bytes).then((r) => r.json() as Promise<{ ready: boolean }>),
+  getPart: (t: string, id: string, n: number) => piece(t, id, n).then((r) => r.arrayBuffer()),
   account: (t: string) => request<{ email: string; sessions: SessionInfo[] }>('/account', t),
   logout: (t: string) => request<Ok>('/logout', t, {}),
   endSession: (t: string, id: string) => request<{ sessions: SessionInfo[] }>('/sessions/end', t, { id }),

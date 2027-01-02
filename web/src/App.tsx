@@ -13,6 +13,7 @@ import { SignIn } from './SignIn.tsx';
 import { Search } from './Search.tsx';
 import type { Command } from './Search.tsx';
 import { Progress } from './Tools.tsx';
+import { Viewer } from './Files.tsx';
 import { Home } from './Home.tsx';
 import { Projects } from './Projects.tsx';
 import { Board } from './Board.tsx';
@@ -145,7 +146,7 @@ export function App() {
           {at.mode === 'month' && <MonthView {...common} date={at.date} />}
           {at.mode === 'board' && <Board s={s} open={open} create={setDraft} />}
           {at.mode === 'notes' && <Notes s={s} picked={note} pick={setNote} />}
-          {at.mode === 'map' && <Maps s={s} open={open} id={map} setId={setMap} />}
+          {at.mode === 'map' && <Maps s={s} open={open} id={map} setId={setMap} openNote={toNote} />}
           {at.mode === 'progress' && <Progress s={s} />}
           {at.mode === 'later' && <div class="later">
             {s.tasks.filter((t) => !t.day && !t.due && !t.done).sort((a, b) => b.priority - a.priority || b.created - a.created).map((t) => <TaskRow key={t.id} s={s} open={open} item={{ task: t, kind: 'plan', time: '' }} />)}
@@ -156,6 +157,7 @@ export function App() {
         {nav('tabs')}
       </main>
       {draft && <Editor draft={draft} close={() => setDraft(null)} />}
+      <Viewer />
       {adding && <Adder day={at.mode === 'day' || at.mode === 'month' ? at.date : at.mode === 'home' ? s.today : ''} close={() => setAdding(false)} onMore={(d) => { setAdding(false); setDraft(d); }} />}
       {finding && <Search s={s} commands={commands} close={() => setFinding(false)} open={(t) => { setFinding(false); open(t); }} openNote={(id) => { setFinding(false); toNote(id); }} openProject={(id) => { setFinding(false); toProject(id); }} add={(title) => { setFinding(false); setDraft(parseQuick(title, s.today, s.settings.lists)); }} />}
       {settings && <SettingsPanel close={() => setSettings(false)} />}

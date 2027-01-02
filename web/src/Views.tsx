@@ -140,7 +140,7 @@ function hoursFor(items: Item[], now: string): Span {
     to: Math.min(24, Math.max(21, ...blocks.map((b) => Math.ceil(b.end / 60)), hour + 1)),
   };
 }
-function useNow(s: View) {
+export function useNow(s: View) {
   const [now, setNow] = useState(localTime(Date.now(), s.settings.tz));
   useEffect(() => { const t = setInterval(() => setNow(localTime(Date.now(), s.settings.tz)), 30000); return () => clearInterval(t); }, [s.settings.tz]);
   return now;

@@ -48,6 +48,12 @@ export const spent = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)
 /** The color class of a task: its own, or its list's. */
 export const ink = (t: Pick<Task, 'color' | 'list'>) => `l${t.color ? (t.color - 1) % COLORS.length : t.list % 5}`;
 
+const begins = (t: Pick<Task, 'day' | 'time'>) => (t.day && t.time ? `${t.day} ${t.time}` : '');
+/** In progress: marked so by hand, or its start time has come. `now` is today's time, like 14:05. */
+export const isDoing = (t: Omit<Task, 'id'>, today: string, now: string) => !t.done && (t.doing || (!!begins(t) && begins(t) <= `${today} ${now}` && t.hold !== begins(t)));
+/** What to change to put a task in To do or Doing. */
+export const asDoing = (t: Pick<Task, 'day' | 'time'>, on: boolean) => ({ doing: on, hold: on ? '' : begins(t) });
+
 // ---- wording ----
 const f = (o: Intl.DateTimeFormatOptions) => { const x = new Intl.DateTimeFormat(undefined, { ...o, timeZone: 'UTC' }); return (d: string) => x.format(new Date(d + 'T12:00:00Z')); };
 export const dayName = f({ weekday: 'long' });
@@ -74,7 +80,7 @@ export const REPEATS = { '': 'Never', daily: 'Every day', weekdays: 'Every weekd
 export const cardDone = (n: MapNode, byId: Record<string, Task>) => byId[n.task]?.done ?? n.done;
 
 /** The map as a checklist, nested by connection. Links that don't fit the nesting are named on their own line. */
-export function outline(map: MindMap, byId: Record<string, Task>): string {
+export function outline(map: MindMap, byId: Record<string, Task>, docName: (n: MapNode) => string = () => ''): string {
   const ids = Object.keys(map.nodes), links = Object.values(map.links), one = (t: string) => t.replace(/\s+/g, ' ').trim() || 'Empty card';
   const count = (id: string) => links.filter((l) => l.a === id || l.b === id).length, other = (l: MapLink, id: string) => (l.a === id ? l.b : l.a);
   const under: Record<string, MapLink[]> = {}, seen = new Set<string>(), used = new Set<MapLink>(), tops: string[] = [];
@@ -91,7 +97,7 @@ export function outline(map: MindMap, byId: Record<string, Task>): string {
   const out = [map.title || 'Untitled map', ''];
   const write = (id: string, depth: number, why: string) => {
     const n = map.nodes[id], pad = '  '.repeat(depth);
-    out.push(`${pad}- [${cardDone(n, byId) ? 'x' : ' '}] ${one(n.text)}${why ? ` (${one(why)})` : ''}`);
+    out.push(`${pad}- [${cardDone(n, byId) ? 'x' : ' '}] ${one(n.text)}${docName(n) && docName(n) !== n.text ? ` [${docName(n)}]` : ''}${why ? ` (${one(why)})` : ''}`);
     for (const l of links) if (l.a === id && !used.has(l)) out.push(`${pad}  Also connects to ${one(map.nodes[l.b].text)}${l.text ? `: ${one(l.text)}` : ''}`);
     for (const l of under[id]) write(other(l, id), depth + 1, l.text);
   };

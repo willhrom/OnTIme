@@ -53,7 +53,7 @@ function live(token: string) {
 beforeAll(async () => {
   server = spawn('npx', ['wrangler', 'dev', '--config', 'worker/wrangler.jsonc', '--port', String(PORT), '--ip', '127.0.0.1',
     '--persist-to', mkdtempSync(join(tmpdir(), 'ontime-')), '--show-interactive-dev-session=false',
-    '--var', `ALLOWED_ORIGINS:${ORIGIN}`, '--var', 'ALLOWED_EMAILS:ann@x.test,bob@x.test,cat@x.test,dee@x.test', '--var', 'EMAIL_PROVIDER:log', '--var', 'APP_URL:https://me.github.io/ontime/app/'],
+    '--var', `ALLOWED_ORIGINS:${ORIGIN}`, '--var', 'ALLOWED_EMAILS:ann@x.test,bob@x.test,cat@x.test,dee@x.test,eve@x.test,fay@x.test', '--var', 'EMAIL_PROVIDER:log', '--var', 'APP_URL:https://me.github.io/ontime/app/'],
     { detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   server.stdout!.on('data', (d) => (log += d));
   server.stderr!.on('data', (d) => (log += d));
@@ -196,3 +196,48 @@ test('reminders fire on time by email and to open apps, and codes cannot be gues
   for (let i = 0; i < 5; i++) expect((await call('/auth/complete', { email: 'cat@x.test', code: bad, authKey: key() })).status).toBe(400);
   expect((await call('/auth/complete', { email: 'cat@x.test', code: real, authKey: key() })).status).toBe(400);
 });
+
+test('files arrive in pieces, whole or not at all, and only for their owner', async () => {
+  const ann = await signUp('eve@x.test', key()), bob = await signUp('fay@x.test', key());
+  const MB = 1 << 20, bytes = randomBytes(MB + 12345), id = 'file-one', phone = await live(ann);
+  const raw = (path: string, token: string, body?: Uint8Array<ArrayBuffer>) => fetch(API + path, { method: body ? 'POST' : 'GET', headers: { Origin: ORIGIN, Authorization: `Bearer ${token}` }, body });
+  const start = (over: object, token = ann) => call('/files', { id, name: 'Plan.pdf', size: bytes.length, project: '', ...over }, token);
+  const files = async (token = ann) => (await call('/sync', { since: 0, ops: [] }, token)).data.files;
+  for (const bad of [{ id: '../x' }, { name: ' ' }, { size: 0 }, { size: 1.5 }, { size: 'x' }, { project: 7 }]) expect((await start(bad)).status).toBe(400);
+  expect((await start({ size: 26 * MB })).status).toBe(413);
+  expect((await start({})).status).toBe(200);
+  expect((await start({})).status).toBe(409);
+  const a = new Uint8Array(bytes.subarray(0, MB)), b = new Uint8Array(bytes.subarray(MB));
+  // Wrong sizes, made-up pieces and other people's files are refused.
+  expect((await raw(`/files/${id}/0`, ann, b)).status).toBe(400);
+  expect((await raw(`/files/${id}/2`, ann, b)).status).toBe(400);
+  expect((await raw(`/files/${id}/0`, bob, a)).status).toBe(404);
+  expect((await raw(`/files/${id}/0`, 'nope', a)).status).toBe(401);
+  // Half a file stays out of sight, also when someone tries to rename it into view.
+  expect(await (await raw(`/files/${id}/1`, ann, b)).json()).toEqual({ ready: false });
+  const fop = (patch: unknown) => ({ id: 'op' + randomBytes(8).toString('hex'), kind: 'file', key: id, patch });
+  await call('/sync', { since: 0, ops: [fop({ name: 'Early.pdf' })] }, ann);
+  expect(await files()).toEqual([]);
+  expect((await raw(`/files/${id}/1`, ann)).status).toBe(404);
+  const n = phone.got.length;
+  expect(await (await raw(`/files/${id}/0`, ann, a)).json()).toEqual({ ready: true });
+  await until(() => phone.got.length > n);
+  expect((await files())[0]).toMatchObject({ id, name: 'Plan.pdf', size: bytes.length, project: '' });
+  const back = [await raw(`/files/${id}/0`, ann), await raw(`/files/${id}/1`, ann)];
+  expect(back[0].headers.get('content-disposition')).toBe('attachment');
+  expect(back[0].headers.get('x-content-type-options')).toBe('nosniff');
+  expect(Buffer.concat(await Promise.all(back.map(async (r) => Buffer.from(await r.arrayBuffer())))).equals(bytes)).toBe(true);
+  expect((await raw(`/files/${id}/0`, bob)).status).toBe(404);
+  expect(await files(bob)).toEqual([]);
+  // A finished file can't be swapped, and its size can't be edited.
+  await raw(`/files/${id}/1`, ann, new Uint8Array(b.length));
+  expect(Buffer.from(await (await raw(`/files/${id}/1`, ann)).arrayBuffer()).equals(Buffer.from(b))).toBe(true);
+  const edits = (await call('/sync', { since: 0, ops: [fop({ name: 'Final.pdf', project: 'proj-aaa' }), fop({ size: 1 }), fop({ name: '' }), { ...fop({ name: 'Ghost' }), key: 'file-none' }] }, ann)).data;
+  expect(edits.rejected).toHaveLength(1);
+  expect(edits.files).toHaveLength(1);
+  expect(edits.files[0]).toMatchObject({ name: 'Final.pdf', project: 'proj-aaa', size: bytes.length });
+  expect((await call('/sync', { since: edits.rev, ops: [fop(null)] }, ann)).data).toMatchObject({ gone: [id], files: [] });
+  expect((await raw(`/files/${id}/0`, ann)).status).toBe(404);
+  phone.ws.close();
+});
+

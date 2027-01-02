@@ -5,7 +5,7 @@ import { isEmail } from './validate.ts';
 export { Account } from './account.ts';
 export { Keys } from './push.ts';
 
-const MAX_BODY = 1_500_000;
+const MAX_BODY = 1_500_000, PIECE = /^\/files\/[\w~-]{6,80}\/\d{1,2}$/;
 /** Where the Mac and Windows apps load from. */
 const DESKTOP = ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
 
@@ -39,16 +39,20 @@ export function network(ip: string): string {
 }
 
 /** Reads a request body, giving up as soon as it is too big instead of holding all of it. */
-async function readBody(req: Request): Promise<string | null> {
-  if (!req.body) return '';
-  const reader = req.body.getReader(), text = new TextDecoder();
-  let out = '', size = 0;
+async function readBody(req: Request): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader(), got: Uint8Array[] = [];
+  let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return out + text.decode();
+    if (done) break;
     if ((size += value.length) > MAX_BODY) { await reader.cancel(); return null; }
-    out += text.decode(value, { stream: true });
+    got.push(value);
   }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const g of got) { out.set(g, at); at += g.length; }
+  return out;
 }
 
 async function handle(req: Request, env: Env, path: string): Promise<Response> {
@@ -60,12 +64,12 @@ async function handle(req: Request, env: Env, path: string): Promise<Response> {
   const limiter = isAuth ? env.AUTH_LIMIT : env.API_LIMIT;
   if (limiter && !(await limiter.limit({ key: ip })).success) return fail(429, 'Too many requests. Wait a minute, then try again.');
 
-  let body: string | undefined;
+  let body: string | Uint8Array<ArrayBuffer> | undefined;
   if (req.method === 'POST') {
     if (+(req.headers.get('Content-Length') || 0) > MAX_BODY) return fail(413, 'Too large');
-    const text = await readBody(req);
-    if (text === null) return fail(413, 'Too large');
-    body = text;
+    const bytes = await readBody(req);
+    if (bytes === null) return fail(413, 'Too large');
+    body = PIECE.test(path) ? (bytes as Uint8Array<ArrayBuffer>) : new TextDecoder().decode(bytes);
   }
   const headers = new Headers({ 'X-Client-IP': ip });
   // Calendar apps can't sign in, so this address carries its own long secret. It only ever reads.
@@ -80,7 +84,7 @@ async function handle(req: Request, env: Env, path: string): Promise<Response> {
   if (isAuth) {
     if (req.method !== 'POST') return fail(405, 'Not allowed');
     let data: Record<string, unknown>;
-    try { data = JSON.parse(body!); } catch { return fail(400, 'Bad request'); }
+    try { data = JSON.parse(body as string); } catch { return fail(400, 'Bad request'); }
     const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : '';
     if (!isEmail(email)) return fail(400, 'Enter a full email address.');
     if (!mayHaveAccount(email, env)) {

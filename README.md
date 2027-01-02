@@ -48,9 +48,10 @@ On each device, turn on **Settings > Notifications** and send yourself a test. O
 - **Details:** a task can hold a location (with a map link), a web link, people, a checklist and notes. They show in reminder emails and in the calendar link too.
 - **Home:** what is overdue, today, coming up, your habits, active projects and recent notes, on one screen.
 - **Projects:** one page for a project's tasks, notes, maps and links, with a due date and progress. Deleting a project keeps what was in it.
+- **Files:** store documents and pictures in a project (up to 25 MB each, 4 GB in all), by choosing them or dropping them on the page. They live in your own Cloudflare account, and only a signed-in device can open them.
 - **Notes:** headings, lists, checklists and bold text, templates, and links between notes (type `[[`). Renaming a note updates the links to it.
-- **Map:** put ideas on cards, connect them, and explain each connection. Check cards off, turn them into tasks (ticking one ticks the other), and export the map as a picture or a text checklist.
-- **Board:** drag cards between To do, Doing and Done. On a phone, hold a card for a moment first.
+- **Map:** put ideas on cards, connect them, and explain each connection. Check cards off, attach notes and files to them, turn them into tasks (ticking one ticks the other), and export the map as a picture or a text checklist.
+- **Board:** drag cards between To do, Doing and Done. A task with a start time moves to Doing by itself when that time comes, and stays there until you finish it. On a phone, hold a card for a moment first.
 - **Colors:** a task uses its list's color unless you pick another one for it.
 - **Notes:** plain text that saves as you type. **Make line a task** turns the line you're on into a task and reads any date in it. If two devices edit the same note at the same moment, the last one saved wins.
 - **Calendar link:** turn it on in Settings, then add the address to Google, Apple or Outlook calendar. It's one-way, and calendar apps can take hours to show changes. Anyone with the link can see your open tasks. Turn it off to cancel it.

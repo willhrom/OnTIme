@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
-import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject, webLink } from '../../shared/types.ts';
-import type { Notice, Settings, SessionInfo, SyncResponse, Task } from '../../shared/types.ts';
+import { FILES_TOTAL, FILE_MAX, FILE_PART, DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject, webLink } from '../../shared/types.ts';
+import type { Notice, Settings, SessionInfo, SyncResponse, Task, StoredFile } from '../../shared/types.ts';
 import { addDays, anchor, localDate, localTime, validTz, weekday, zoned } from '../../shared/time.ts';
 import { digits, randomToken, same, sha256, unb64u } from './crypto.ts';
 import type { Env } from './env.ts';
@@ -8,10 +8,10 @@ import { calendar } from './calendar.ts';
 import { codeMail, digestMail, reminderMail, sendMail } from './mail.ts';
 import type { Mail, MailLine } from './mail.ts';
 import { isPushService, sendPush } from './push.ts';
-import { isAuthKey, readOp } from './validate.ts';
+import { isAuthKey, readOp, isId } from './validate.ts';
 
 /** Where each kind is kept, and how many an account can have. */
-const KINDS = { habit: { table: 'habits', most: 50 }, note: { table: 'notes', most: 300 }, map: { table: 'maps', most: 50 }, project: { table: 'projects', most: 100 } } as const;
+const KINDS = { habit: { table: 'habits', most: 50 }, note: { table: 'notes', most: 300 }, map: { table: 'maps', most: 50 }, project: { table: 'projects', most: 100 }, file: { table: 'files', most: 500 } } as const;
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const SESSION_LIFE = 90 * DAY;
 const MAX_TASKS = 20_000;
@@ -44,6 +44,8 @@ export class Account extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
       CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
       CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
+      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
+      CREATE TABLE IF NOT EXISTS parts (file TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (file, n));
       CREATE TABLE IF NOT EXISTS maps (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data TEXT);
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, hash TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL);
@@ -96,9 +98,12 @@ export class Account extends DurableObject<Env> {
       if (path === '/calendar') return this.calendar(req.headers.get('X-Session-Secret') || '');
       const sid = await this.session(req.headers.get('X-Session-Secret') || '');
       if (path === '/live') return this.live(req, sid);
+      const piece = /^\/files\/([^/]+)\/(\d+)$/.exec(path);
+      if (piece) return req.method === 'POST' ? json(this.putPart(piece[1], +piece[2], await req.arrayBuffer())) : this.getPart(piece[1], +piece[2]);
       const body = req.method === 'POST' ? await read() : {};
       switch (`${req.method} ${path}`) {
         case 'POST /sync': return json(await this.sync(body));
+        case 'POST /files': return json(this.startFile(body));
         case 'GET /account': return json({ email: this.meta('email'), sessions: this.sessions(sid) });
         case 'POST /logout': this.endSession(sid); return json({ ok: true });
         case 'POST /sessions/end': this.endSession(String(body.id)); return json({ sessions: this.sessions(sid) });
@@ -294,12 +299,14 @@ export class Account extends DurableObject<Env> {
         }
         if (op.kind !== 'task') {
           const { table, most } = KINDS[op.kind];
-          const row = this.rows<{ data: string | null }>(`SELECT data FROM ${table} WHERE id = ?`, op.key)[0];
+          const row = this.rows<{ rev: number; data: string | null }>(`SELECT rev, data FROM ${table} WHERE id = ?`, op.key)[0];
           const had = row?.data ? JSON.parse(row.data) : undefined;
+          if (op.kind === 'file' && op.patch === null) this.sql.exec('DELETE FROM parts WHERE file = ?', op.key);
           if (op.patch === null) { if (had) this.sql.exec(`UPDATE ${table} SET data = NULL, rev = ? WHERE id = ?`, ++rev, op.key); continue; }
-          if (!had && !op.patch.created) continue; // an edit to something another device deleted
+          if (op.kind === 'file' && !row?.rev) continue; // still arriving
+          if (!had && !('created' in op.patch && op.patch.created)) continue; // an edit to something another device deleted
           if (!had && this.rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE data IS NOT NULL`)[0].n >= most) { rejected.push(op.id); continue; }
-          const next = op.kind === 'habit' ? mergeHabit(op.key, had, op.patch) : op.kind === 'map' ? mergeMap(op.key, had, op.patch) : op.kind === 'project' ? mergeProject(op.key, had, op.patch) : mergeNote(op.key, had, op.patch);
+          const next = op.kind === 'habit' ? mergeHabit(op.key, had, op.patch) : op.kind === 'map' ? mergeMap(op.key, had, op.patch) : op.kind === 'project' ? mergeProject(op.key, had, op.patch) : op.kind === 'file' ? { ...had, ...op.patch } : mergeNote(op.key, had, op.patch);
           this.sql.exec(`INSERT INTO ${table} (id, rev, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, data = excluded.data`, op.key, ++rev, JSON.stringify(next));
           continue;
         }
@@ -328,9 +335,9 @@ export class Account extends DurableObject<Env> {
 
     const since = Number.isInteger(b.since) ? (b.since as number) : 0;
     const full = since <= 0 || since > rev;
-    const changedIn = (table: 'tasks' | 'habits' | 'notes' | 'maps' | 'projects') => this.rows<{ id: string; data: string | null }>(
+    const changedIn = (table: 'tasks' | 'habits' | 'notes' | 'maps' | 'projects' | 'files') => this.rows<{ id: string; data: string | null }>(
       `SELECT id, data FROM ${table} WHERE rev > ?${full ? ' AND data IS NOT NULL' : ''}`, full ? 0 : since);
-    const rows = changedIn('tasks'), habits = changedIn('habits'), notes = changedIn('notes'), maps = changedIn('maps'), projects = changedIn('projects');
+    const rows = changedIn('tasks'), habits = changedIn('habits'), notes = changedIn('notes'), maps = changedIn('maps'), projects = changedIn('projects'), files = changedIn('files');
     const last = this.rows<{ id: number }>('SELECT COALESCE(MAX(id), 0) AS id FROM notices')[0].id;
     return {
       rev, full, rejected,
@@ -339,12 +346,51 @@ export class Account extends DurableObject<Env> {
       notes: notes.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
       maps: maps.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
       projects: projects.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
-      gone: [...rows, ...habits, ...notes, ...maps, ...projects].filter((r) => !r.data).map((r) => r.id),
+      files: files.filter((r) => r.data).map((r) => JSON.parse(r.data!)),
+      gone: [...rows, ...habits, ...notes, ...maps, ...projects, ...files].filter((r) => !r.data).map((r) => r.id),
       // The empty timer and focus are for installed apps older than 1.0.5, which still expect them.
       settings: full || (this.meta<number>('settingsRev') ?? 0) > since ? Object.assign(this.settings(), { timer: null, focus: {} }) : null,
       notices: Number.isInteger(b.noticesAfter) ? this.rows<Notice>('SELECT id, at, title, body, task AS taskId FROM notices WHERE id > ? AND at > ? ORDER BY id', b.noticesAfter as number, now - 12 * HOUR) : [],
       lastNotice: last,
     };
+  }
+
+  // ---- files ----
+  /** Makes room for a file. It stays at rev 0, out of sight, until every piece is here. */
+  private startFile(b: Record<string, unknown>) {
+    const { id, name, size, project } = b, now = Date.now();
+    if (!isId(id) || typeof name !== 'string' || !name.trim() || name.length > 200 || !Number.isInteger(size) || (size as number) < 1 || !(project === '' || isId(project))) throw new Refuse(400, 'Bad request');
+    if ((size as number) > FILE_MAX) throw new Refuse(413, `Files can be up to ${FILE_MAX / FILE_PART} MB.`);
+    this.ctx.storage.transactionSync(() => {
+      // Uploads nobody finished in a day give their space back.
+      for (const r of this.rows<{ id: string; data: string }>('SELECT id, data FROM files WHERE rev = 0')) if (JSON.parse(r.data).created < now - DAY) { this.sql.exec('DELETE FROM parts WHERE file = ?', r.id); this.sql.exec('DELETE FROM files WHERE id = ?', r.id); }
+      if (this.rows('SELECT 1 FROM files WHERE id = ?', id).length) throw new Refuse(409, 'That file is already here.');
+      const all = this.rows<{ data: string }>('SELECT data FROM files WHERE data IS NOT NULL').map((r) => JSON.parse(r.data) as StoredFile);
+      if (all.length >= KINDS.file.most) throw new Refuse(413, `An account can hold ${KINDS.file.most} files. Delete some first.`);
+      if (all.reduce((n, f) => n + f.size, size as number) > FILES_TOTAL) throw new Refuse(413, 'There is no room left for that file. Delete some first.');
+      this.sql.exec('INSERT INTO files (id, rev, data) VALUES (?, 0, ?)', id, JSON.stringify({ id, name: name.trim(), size, project, created: now, updated: now }));
+    });
+    return { ok: true };
+  }
+  private putPart(id: string, n: number, bytes: ArrayBuffer) {
+    const row = this.rows<{ rev: number; data: string | null }>('SELECT rev, data FROM files WHERE id = ?', id)[0];
+    if (!row?.data) throw new Refuse(404, 'Not found');
+    if (row.rev) return { ready: true }; // a resend of the last piece
+    const { size } = JSON.parse(row.data) as StoredFile, count = Math.ceil(size / FILE_PART);
+    if (n >= count || bytes.byteLength !== Math.min(FILE_PART, size - n * FILE_PART)) throw new Refuse(400, 'Bad request');
+    this.sql.exec('INSERT OR REPLACE INTO parts (file, n, bytes) VALUES (?, ?, ?)', id, n, bytes);
+    const ready = this.rows<{ n: number }>('SELECT COUNT(*) AS n FROM parts WHERE file = ?', id)[0].n === count;
+    if (ready) {
+      const rev = this.rev() + 1;
+      this.ctx.storage.transactionSync(() => { this.sql.exec('UPDATE files SET rev = ? WHERE id = ?', rev, id); this.setMeta('rev', rev); });
+      this.broadcast({ t: 'changed', rev });
+    }
+    return { ready };
+  }
+  private getPart(id: string, n: number) {
+    const row = this.rows<{ bytes: ArrayBuffer }>('SELECT p.bytes FROM parts p JOIN files f ON f.id = p.file WHERE p.file = ? AND p.n = ? AND f.rev > 0 AND f.data IS NOT NULL', id, n)[0];
+    if (!row) throw new Refuse(404, 'Not found');
+    return new Response(row.bytes, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Cache-Control': 'no-store' } });
   }
 
   // ---- calendar link ----

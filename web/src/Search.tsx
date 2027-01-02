@@ -3,6 +3,7 @@ import type { Task } from '../../shared/types.ts';
 import type { View } from './store.ts';
 import { useModal } from './Editor.tsx';
 import { TaskRow } from './Views.tsx';
+import { openFile } from './Files.tsx';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './Icon.tsx';
 
@@ -18,6 +19,7 @@ export function Search({ s, commands, close, open, openNote, openProject, add }:
     .sort((a, b) => +a.done - +b.done || (b.day || b.due || '0').localeCompare(a.day || a.due || '0')).slice(0, 30);
   const notes = !words.length ? [] : s.notes.filter((n) => has(`${n.title} ${n.body}`)).slice(0, 10);
   const projects = !words.length ? [] : s.projects.filter((p) => has(`${p.title} ${p.about}`)).slice(0, 6);
+  const files = !words.length ? [] : s.files.filter((f) => has(f.name)).slice(0, 6);
   const run = (c: Command) => { close(); c.run(); };
   const move = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -33,6 +35,7 @@ export function Search({ s, commands, close, open, openNote, openProject, add }:
       </form>
       <div class="hits">
         {projects.length > 0 && <section><h3>Projects</h3>{projects.map((p) => <button class="action" key={p.id} onClick={() => openProject(p.id)}><Icon n="folder" /><span>{p.title || 'Untitled project'}</span></button>)}</section>}
+        {files.length > 0 && <section><h3>Files</h3>{files.map((f) => <button class="action" key={f.id} onClick={() => void openFile(f)}><Icon n="file" /><span>{f.name}</span></button>)}</section>}
         {tasks.length > 0 && <section><h3>Tasks</h3>{tasks.map((t) => <TaskRow key={t.id} s={s} open={open} date item={{ task: t, kind: t.day || !t.due ? 'plan' : 'due', time: t.time }} />)}</section>}
         {notes.length > 0 && <section><h3>Notes</h3>{notes.map((n) => <button class="action" key={n.id} onClick={() => openNote(n.id)}><Icon n="notes" /><span>{n.title || 'Untitled'}</span></button>)}</section>}
         {actions.length > 0 && <section><h3>Actions</h3>{actions.map((c) => <button class="action" key={c.name} onClick={() => run(c)}><Icon n={c.icon} /><span>{c.name}</span>{c.keys && <kbd>{c.keys}</kbd>}</button>)}</section>}

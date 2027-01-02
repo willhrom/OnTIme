@@ -1,5 +1,5 @@
 import { MAP_LINKS, MAP_NODES } from '../../shared/types.ts';
-import type { HabitPatch, MapPatch, NotePatch, Op, ProjectPatch, Settings, TaskPatch } from '../../shared/types.ts';
+import type { FilePatch, HabitPatch, MapPatch, NotePatch, Op, ProjectPatch, Settings, TaskPatch } from '../../shared/types.ts';
 import { toUtc, fromUtc, validTz } from '../../shared/time.ts';
 
 const isDate = (v: unknown) => typeof v === 'string' && (v === '' || (/^(19|20|21)\d\d-\d\d-\d\d$/.test(v) && fromUtc(toUtc(v)) === v));
@@ -19,7 +19,7 @@ const TASK: Record<string, (v: unknown) => boolean> = {
   time: (v) => v === '' || isTime(v), dueTime: (v) => v === '' || isTime(v),
   priority: isInt(0, 1), project: isRef, list: isInt(0, 7),
   repeat: (v) => ['', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'].includes(v as string),
-  remind: isOffsets, steps: isSteps, color: isInt(0, 30), mins: isInt(0, 1440), doing: isBool, monthDay: isInt(0, 31), done: isBool, doneAt: isInt(0, 1e14), created: isInt(0, 1e14),
+  remind: isOffsets, steps: isSteps, color: isInt(0, 30), mins: isInt(0, 1440), doing: isBool, hold: isText(16), monthDay: isInt(0, 31), done: isBool, doneAt: isInt(0, 1e14), created: isInt(0, 1e14),
 };
 const SETTINGS: Record<string, (v: unknown) => boolean> = {
   tz: (v) => typeof v === 'string' && v.length < 64 && validTz(v),
@@ -33,13 +33,15 @@ const isParts = (max: number, rules: typeof TASK) => (v: unknown) => isRecord(v)
   /^[a-z0-9]{6,40}$/.test(k) && (p === null || (isRecord(p) && Object.entries(p).every(([f, x]) => Object.hasOwn(rules, f) && rules[f](x)))));
 const MAP: typeof TASK = {
   title: isText(200), project: isRef, created: isInt(0, 1e14), updated: isInt(0, 1e14),
-  nodes: isParts(MAP_NODES, { x: isInt(-50000, 50000), y: isInt(-50000, 50000), text: isText(500), color: isInt(0, 30), done: isBool, task: isRef }),
+  nodes: isParts(MAP_NODES, { x: isInt(-50000, 50000), y: isInt(-50000, 50000), text: isText(500), color: isInt(0, 30), done: isBool, task: isRef, doc: (v) => v === '' || (typeof v === 'string' && /^(note|file):/.test(v) && isId(v.slice(5))) }),
   links: isParts(MAP_LINKS, { a: (v) => typeof v === 'string' && /^[a-z0-9]{6,40}$/.test(v), b: (v) => typeof v === 'string' && /^[a-z0-9]{6,40}$/.test(v), text: isText(200) }),
 };
 const PROJECT: typeof TASK = {
   title: isText(200), about: isText(5000), color: isInt(0, 30), status: isInt(0, 2), due: isDate, created: isInt(0, 1e14), updated: isInt(0, 1e14),
   links: (v) => Array.isArray(v) && v.length <= 30 && v.every((l) => isRecord(l) && Object.keys(l).length === 2 && isText(100)(l.name) && isText(2000)(l.url)),
 };
+/** Only the label can change this way. Files come in through their own route, which knows their real size. */
+const FILE: typeof TASK = { name: (v) => isText(200)(v) && !!(v as string).trim(), project: isRef, updated: isInt(0, 1e14) };
 const HABIT: typeof TASK = { name: (v) => isText(100)(v) && (v as string).trim() !== '', list: isInt(0, 7), goal: isInt(1, 7), created: isInt(0, 1e14), mark: isMarks };
 
 function clean(patch: unknown, rules: typeof TASK): Record<string, unknown> | null {
@@ -53,7 +55,7 @@ function clean(patch: unknown, rules: typeof TASK): Record<string, unknown> | nu
   return out;
 }
 
-const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w~-]{6,80}$/.test(v);
+export const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w~-]{6,80}$/.test(v);
 
 export function readOp(raw: unknown): Op | null {
   const o = raw as Record<string, unknown> | null;
@@ -62,10 +64,10 @@ export function readOp(raw: unknown): Op | null {
     const patch = clean(o.patch, SETTINGS);
     return patch && { id: o.id, kind: 'settings', patch: patch as Partial<Settings> };
   }
-  if ((o.kind === 'habit' || o.kind === 'note' || o.kind === 'map' || o.kind === 'project') && isId(o.key)) {
+  if ((o.kind === 'habit' || o.kind === 'note' || o.kind === 'map' || o.kind === 'project' || o.kind === 'file') && isId(o.key)) {
     if (o.patch === null) return { id: o.id, kind: o.kind, key: o.key, patch: null };
-    const patch = clean(o.patch, { habit: HABIT, note: NOTE, map: MAP, project: PROJECT }[o.kind]);
-    return patch && ({ id: o.id, kind: o.kind, key: o.key, patch: patch as HabitPatch & NotePatch & MapPatch & ProjectPatch });
+    const patch = clean(o.patch, { habit: HABIT, note: NOTE, map: MAP, project: PROJECT, file: FILE }[o.kind]);
+    return patch && ({ id: o.id, kind: o.kind, key: o.key, patch: patch as HabitPatch & NotePatch & MapPatch & ProjectPatch & FilePatch });
   }
   if (o.kind !== 'task' || !isId(o.key)) return null;
   if (o.patch === null) return { id: o.id, kind: 'task', key: o.key, patch: null };

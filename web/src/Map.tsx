@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { COLORS, MAP_NODES } from '../../shared/types.ts';
 import type { MapNode, MindMap, Task } from '../../shared/types.ts';
-import { addMap, addTask, editMap, newId, removeMap, say, setDone, short, state } from './store.ts';
+import { addMap, addTask, editMap, newId, removeMap, say, setDone, short, state, upload } from './store.ts';
 import type { View } from './store.ts';
 import { cardDone as isDone, outline } from './plan.ts';
 import { parseQuick } from './quickadd.ts';
+import { fileDrop, openFile, save } from './Files.tsx';
 import { Pick } from './Fields.tsx';
 import { Icon } from './Icon.tsx';
 
@@ -13,15 +14,15 @@ type Size = { w: number; h: number };
 const hue = (n: MapNode) => `l${n.color ? (n.color - 1) % COLORS.length : 7}`;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function Maps({ s, open, id, setId }: { s: View; open: (t: Task) => void; id: string; setId: (id: string) => void }) {
+export function Maps({ s, open, id, setId, openNote }: { s: View; openNote: (id: string) => void; open: (t: Task) => void; id: string; setId: (id: string) => void }) {
   const map = s.maps.find((m) => m.id === id) ?? s.maps[0];
-  const start = () => setId(addMap({ nodes: { [newId()]: { x: 0, y: 0, text: '', color: 1, done: false, task: '' } } }));
+  const start = () => setId(addMap({ nodes: { [newId()]: { x: 0, y: 0, text: '', color: 1, done: false, task: '', doc: '' } } }));
   if (!map) return (
     <div class="map-none"><Icon n="map" /><h2>Map out how things connect</h2><p>Put ideas on cards, draw lines between them, and say how they're related. Then check them off or turn them into tasks.</p><button class="solid" onClick={start}>New map</button></div>);
-  return <Canvas key={map.id} map={map} s={s} open={open} start={start} pick={setId} />;
+  return <Canvas key={map.id} map={map} s={s} open={open} start={start} pick={setId} openNote={openNote} />;
 }
 
-function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t: Task) => void; start: () => void; pick: (id: string) => void }) {
+function Canvas({ map, s, open, start, pick, openNote }: { openNote: (id: string) => void; map: MindMap; s: View; open: (t: Task) => void; start: () => void; pick: (id: string) => void }) {
   const box = useRef<HTMLDivElement>(null), sizes = useRef<Record<string, Size>>({}), fitted = useRef(false);
   const [cam, setCam] = useState({ x: 0, y: 0, z: 1 }), camRef = useRef(cam);
   camRef.current = cam;
@@ -62,12 +63,30 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
   const full = () => { if (Object.keys(map.nodes).length < MAP_NODES) return false; say(`A map can hold ${MAP_NODES} cards. Start another one for more.`); return true; };
   /** Brings a spot on the map into the clear part of the screen, above the tools and a phone's keyboard. */
   const show = (x: number, y: number) => setCam((c) => { const r = box.current!.getBoundingClientRect(), sx = x * c.z + c.x, sy = y * c.z + c.y; return { ...c, x: c.x + clamp(sx, Math.min(130, r.width / 2), Math.max(r.width - 130, r.width / 2)) - sx, y: c.y + clamp(sy, 40, innerWidth < 760 ? r.height * 0.4 : r.height - 110) - sy }; });
-  const add = (x: number, y: number, parent = '') => {
+  const add = (x: number, y: number, parent = '', doc = '') => {
     if (full()) return;
     const id = newId();
-    editMap(map.id, { nodes: { [id]: { x: clamp(Math.round(x), -50000, 50000), y: clamp(Math.round(y), -50000, 50000), text: '', color: (parent && map.nodes[parent]?.color) || 1, done: false, task: '' } }, ...(parent ? { links: { [newId()]: { a: parent, b: id, text: '' } } } : {}) });
-    setSel({ kind: 'node', id }); setEdit(id); show(x, y);
+    editMap(map.id, { nodes: { [id]: { x: clamp(Math.round(x), -50000, 50000), y: clamp(Math.round(y), -50000, 50000), text: doc ? docOf(doc)?.name.slice(0, 500) ?? 'Document' : '', color: (parent && map.nodes[parent]?.color) || (doc ? 7 + 1 : 1), done: false, task: '', doc } }, ...(parent ? { links: { [newId()]: { a: parent, b: id, text: '' } } } : {}) });
+    setSel({ kind: 'node', id }); setEdit(doc ? '' : id); show(x, y);
   };
+  // ---- documents ----
+  const docOf = (ref: string): { name: string; icon: 'notes' | 'file'; go: () => void } | null => {
+    const id = ref.slice(5), v = state();
+    if (ref.startsWith('note:')) { const n = v.notes.find((x) => x.id === id); return n ? { name: n.title || 'Untitled', icon: 'notes', go: () => openNote(id) } : null; }
+    const f = v.fileById[id]; return f ? { name: f.name, icon: 'file', go: () => void openFile(f) } : null;
+  };
+  const chooser = useRef<HTMLInputElement>(null), target = useRef('');
+  const docs = [{ value: 'up', label: 'Upload a file…' }, ...s.files.map((f) => ({ value: `file:${f.id}`, label: f.name, group: 'Files' })), ...s.notes.map((n) => ({ value: `note:${n.id}`, label: n.title || 'Untitled', group: 'Notes' }))];
+  /** Puts a document on the chosen card, or on a card of its own. */
+  const attach = (ref: string, card: string, x?: number, y?: number) => {
+    if (ref === 'up') { target.current = card; chooser.current!.click(); return; }
+    if (card) editMap(map.id, { nodes: { [card]: { doc: ref } } }); else { const p = x === undefined ? spot() : { x, y: y! }; add(p.x, p.y, '', ref); }
+  };
+  const bring = async (list: File[], card: string, x?: number, y?: number) => {
+    for (const [i, file] of list.slice(0, 20).entries()) { const id = await upload(file, map.project || ''); if (id) attach(`file:${id}`, i ? '' : card, x, y === undefined ? y : y + i * 76); }
+  };
+  /** A free place near the middle of the screen. */
+  const spot = () => { const r = box.current!.getBoundingClientRect(), p = at(r.left + r.width / 2, r.top + r.height * 0.42), all = Object.values(state().maps.find((m) => m.id === map.id)?.nodes ?? {}); while (all.some((n) => Math.abs(n.x - p.x) < 120 && Math.abs(n.y - p.y) < 84)) p.y += 40; return p; };
   /** A connected card, in the emptiest direction around its parent. */
   const branch = (id: string) => {
     const n = map.nodes[id]; if (!n) return;
@@ -116,10 +135,10 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
     fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (fingers.current.size === 2) { act.current = null; setMove(null); setWire(null); }
     else {
-      const kind = t.closest('.wire-from') ? 'wire' : t.closest('.node-tick, .line') ? null : el ? 'node' : 'pan';
+      const kind = t.closest('.wire-from') ? 'wire' : t.closest('.node-tick, .line, .node-doc') ? null : el ? 'node' : 'pan';
       if (kind) act.current = { kind, id, x0: e.clientX, y0: e.clientY, ox: kind === 'pan' ? cam.x : map.nodes[id].x, oy: kind === 'pan' ? cam.y : map.nodes[id].y, far: false };
     }
-    if (!t.closest('.node-tick, .line')) box.current!.setPointerCapture(e.pointerId);
+    if (!t.closest('.node-tick, .line, .node-doc')) box.current!.setPointerCapture(e.pointerId);
   };
   const drag = (e: PointerEvent) => {
     const was = fingers.current.get(e.pointerId); if (!was) return;
@@ -177,14 +196,15 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
     else if (e.key === ' ') { stop(); tick(here); }
     else if (e.key === '+') { stop(); branch(here); }
   };
+  const docName = (n: MapNode) => (n.doc && docOf(n.doc)?.name) || '';
   const share = async (what: string) => {
     const name = (map.title || 'OnTime map').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'OnTime map';
     try {
       if (what === 'tasks') allTasks();
-      else if (what === 'copy') { await navigator.clipboard.writeText(outline(map, s.byId)); say('Copied as text.'); }
-      else if (what === 'text') save(new Blob([outline(map, s.byId)], { type: 'text/plain' }), `${name}.txt`);
-      else if (what === 'copy-picture') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture(map, s.byId) })]); say('Picture copied.'); }
-      else save(await picture(map, s.byId), `${name}.png`);
+      else if (what === 'copy') { await navigator.clipboard.writeText(outline(map, s.byId, docName)); say('Copied as text.'); }
+      else if (what === 'text') save(new Blob([outline(map, s.byId, docName)], { type: 'text/plain' }), `${name}.txt`);
+      else if (what === 'copy-picture') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture(map, s.byId, docName) })]); say('Picture copied.'); }
+      else save(await picture(map, s.byId, docName), `${name}.png`);
     } catch { say(what.startsWith('copy') ? "Copying didn't work here. Try saving it instead." : "Saving didn't work here. Try copying it instead."); }
   };
 
@@ -199,7 +219,7 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
         <button class="icon" title="New map" aria-label="New map" onClick={start}><Icon n="plus" /></button>
         <button class="icon" title="Delete map" aria-label="Delete map" onClick={() => removeMap(map)}><Icon n="trash" /></button>
       </div>
-      <div class={`canvas ${from ? 'linking' : ''}`} ref={box} onScroll={(e) => { e.currentTarget.scrollLeft = e.currentTarget.scrollTop = 0; }} onPointerDown={down} onPointerMove={drag} onPointerUp={up} onPointerCancel={up}
+      <div class={`canvas ${from ? 'linking' : ''}`} ref={box} onScroll={(e) => { e.currentTarget.scrollLeft = e.currentTarget.scrollTop = 0; }} onPointerDown={down} onPointerMove={drag} onPointerUp={up} onPointerCancel={up} {...fileDrop((list, e) => { const p = at(e.clientX, e.clientY); void bring(list, (e.target as Element).closest<HTMLElement>('.node')?.dataset.node ?? '', p.x, p.y); })}
         onDblClick={(e) => { if (!(e.target as Element).closest('.node, .line, .map-tools, .map-zoom')) { const p = at(e.clientX, e.clientY); add(p.x, p.y); } }}>
         <div class="world" style={world}>
           <svg class="lines-svg" aria-hidden="true">
@@ -213,12 +233,15 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
             <div key={k} data-node={k} tabIndex={0} role="group" aria-label={`${n.text || 'Empty card'}${done ? ', done' : ''}`} style={{ left: `${n.x}px`, top: `${n.y}px` }}
               class={`node ${hue(n)} ${done ? 'done' : ''} ${on ? 'on' : ''} ${move?.id === k ? 'moving' : ''} ${wire?.over === k ? 'target' : ''}`}>
               <button class="tick node-tick" role="checkbox" aria-checked={done} aria-label={`Done: ${n.text}`} tabIndex={-1} onClick={() => tick(k)}><Icon n="tick" /></button>
-              {edit === k ? <Write text={n.text} save={(text) => editMap(map.id, { nodes: { [k]: { text } } })} end={(empty) => { setEdit(''); if (empty) remove({ kind: 'node', id: k }); }} /> : <span class="node-text">{n.text || 'Empty card'}</span>}
+              {edit === k ? <Write text={n.text} save={(text) => editMap(map.id, { nodes: { [k]: { text } } })} end={(empty) => { setEdit(''); if (empty && !n.doc) remove({ kind: 'node', id: k }); }} /> : <span class="node-text">{n.text || 'Empty card'}</span>}
+              {n.doc && (() => { const d = docOf(n.doc); return d ? <button class="node-doc" tabIndex={-1} title={`Open ${d.name}`} onClick={d.go}><Icon n={d.icon} /><span>{d.name === n.text ? 'Open' : d.name}</span></button> : <span class="node-doc lost">Document was deleted</span>; })()}
               {s.byId[n.task] && <span class="node-task" title="Also in your tasks"><Icon n="list" /></span>}
               {on && !from && <button class="wire-from" aria-label="Add a connected card, or drag to another card" title="Click to add a connected card, or drag to another one" tabIndex={-1}><Icon n="plus" /></button>}
             </div>); })}
         </div>
         <div class="map-zoom"><button class="icon" aria-label="Zoom out" onClick={() => zoom(0.8)}><Icon n="minus" /></button><button class="icon" aria-label="Zoom in" onClick={() => zoom(1.25)}><Icon n="plus" /></button><button class="icon" title="Show everything" aria-label="Show everything" onClick={() => fit()}><Icon n="fit" /></button></div>
+        <input ref={chooser} type="file" multiple hidden onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void bring(list, target.current); }} />
+        {s.uploads.length > 0 && <p class="map-up">Adding {short(s.uploads[0].name)}, {Math.round(s.uploads[0].part * 100)}%</p>}
         <div class="map-tools" role="toolbar" aria-label="Map tools">
           {from ? <><span>Pick the card to connect to</span><button class="quiet" onClick={() => setFrom('')}>Cancel</button></>
             : line ? <><input key={sel!.id} autofocus ref={(el) => { if (el && !el.dataset.met) { el.dataset.met = '1'; el.focus({ preventScroll: true }); } }} value={line.text} maxLength={200} placeholder="Explain this connection" aria-label="Explain this connection" onChange={(e) => editMap(map.id, { links: { [sel!.id]: { text: e.currentTarget.value.trim() } } })} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur(); setSel(null); } }} />
@@ -226,9 +249,10 @@ function Canvas({ map, s, open, start, pick }: { map: MindMap; s: View; open: (t
             : cur ? <>
               <button onClick={() => setFrom(sel!.id)}><Icon n="link" /><span>Connect</span></button>
               {s.byId[cur.task] ? <button onClick={() => open(s.byId[cur.task])}><Icon n="list" /><span>Open task</span></button> : <button onClick={() => toTask(sel!.id)}><Icon n="list" /><span>Make a task</span></button>}
+              <Pick plain label="Attach a document" value={cur.doc || ''} show={cur.doc ? 'Document' : 'Attach'} options={cur.doc ? [{ value: '', label: 'Remove document' }, ...docs] : docs} set={(ref) => attach(ref, sel!.id)} />
               <Pick plain label="Color" value={cur.color} set={(color) => editMap(map.id, { nodes: { [sel!.id]: { color } } })} show="" options={COLORS.map((label, i) => ({ value: i + 1, label, dot: `l${i}` }))} />
               <button class="icon" title="Remove card" aria-label="Remove card" onClick={() => remove(sel!)}><Icon n="trash" /></button></>
-            : <button onClick={() => { const r = box.current!.getBoundingClientRect(), p = at(r.left + r.width / 2, r.top + r.height * 0.42); while (Object.values(map.nodes).some((n) => Math.abs(n.x - p.x) < 120 && Math.abs(n.y - p.y) < 50)) p.y += 64; add(p.x, p.y); }}><Icon n="plus" /><span>Add a card</span></button>}
+            : <><button class="lone" onClick={() => { const p = spot(); add(p.x, p.y); }}><Icon n="plus" /><span>Add a card</span></button><Pick plain label="Add a document" value="" show="Add a document" options={docs} set={(ref: string) => attach(ref, '')} /></>}
         </div>
       </div>
     </div>
@@ -260,7 +284,7 @@ function bounds(map: MindMap, size: (id: string) => Size) {
 }
 
 /** Draws the map, as it looks in the current theme, into a PNG. */
-async function picture(map: MindMap, byId: Record<string, Task>): Promise<Blob> {
+async function picture(map: MindMap, byId: Record<string, Task>, docName: (n: MapNode) => string): Promise<Blob> {
   await document.fonts.ready;
   const css = getComputedStyle(document.documentElement), color = (v: string) => css.getPropertyValue(v).trim(), face = getComputedStyle(document.body).fontFamily;
   const c = document.createElement('canvas'), g = c.getContext('2d')!, font = `500 14px ${face}`, LINE = 20, sizes: Record<string, Size> = {}, rows: Record<string, string[]> = {};
@@ -274,7 +298,7 @@ async function picture(map: MindMap, byId: Record<string, Task>): Promise<Blob> 
     return out;
   });
   g.font = font;
-  for (const [k, n] of Object.entries(map.nodes)) { rows[k] = wrap(n.text || 'Empty card', 180); sizes[k] = { w: Math.max(...rows[k].map((r) => g.measureText(r.trimEnd()).width)) + 52, h: rows[k].length * LINE + 22 }; }
+  for (const [k, n] of Object.entries(map.nodes)) { rows[k] = wrap((n.text || 'Empty card') + (docName(n) && docName(n) !== n.text ? `\n(${docName(n)})` : ''), 180); sizes[k] = { w: Math.max(...rows[k].map((r) => g.measureText(r.trimEnd()).width)) + 52, h: rows[k].length * LINE + 22 }; }
   const b = Object.keys(map.nodes).length ? bounds(map, (k) => sizes[k]) : { x1: 0, x2: 200, y1: 0, y2: 60 }, pad = 48, top = map.title ? 46 : 0;
   const w = Math.max(b.x2 - b.x1, 240) + pad * 2, h = b.y2 - b.y1 + pad * 2 + top, k = Math.min(2, 8000 / Math.max(w, h));
   c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
@@ -299,16 +323,4 @@ async function picture(map: MindMap, byId: Record<string, Task>): Promise<Blob> 
     g.fillStyle = color('--soft'); g.textAlign = 'center'; t.forEach((r, i) => g.fillText(r.trimEnd(), p.mx, p.my - th / 2 + 8.5 + i * 17)); g.textAlign = 'start';
   }
   return new Promise((done, fail) => c.toBlob((x) => (x ? done(x) : fail(new Error('No picture'))), 'image/png'));
-}
-
-/** Phones get their share sheet, computers a download. */
-async function save(blob: Blob, name: string) {
-  const file = new File([blob], name, { type: blob.type });
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  say(`Saved ${name} to your downloads.`);
 }

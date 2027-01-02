@@ -4,7 +4,7 @@ import type { Repeat, Task, TaskPatch } from '../../shared/types.ts';
 import { dayDiff, localTime } from '../../shared/time.ts';
 import type { Draft } from './App.tsx';
 import { addTask, editTask, removeTask, useStore } from './store.ts';
-import { REPEATS, remindWords, spent } from './plan.ts';
+import { REPEATS, asDoing, isDoing, remindWords, spent } from './plan.ts';
 import { DatePick, EndPick, Pick, TimePick } from './Fields.tsx';
 import { ProjectPick } from './Projects.tsx';
 import { Icon } from './Icon.tsx';
@@ -95,7 +95,7 @@ export function Editor({ draft, close }: { draft: Draft; close: () => void }) {
           <div><span>List</span><Pick plain label="List" value={t.list} options={s.settings.lists.slice(0, 5).map((label, value) => ({ value, label, dot: `l${value}` })).filter((o) => o.label || o.value === t.list)} set={(list) => up({ list })} /></div>
           <div><span>Color</span><Pick plain label="Color" value={t.color} options={[{ value: 0, label: 'Same as list', dot: `l${t.list % 5}` }, ...COLORS.map((label, i) => ({ value: i + 1, label, dot: `l${i}` }))]} set={(color) => up({ color })} /></div>
           <label><span>Important <Icon n="star" /></span><input type="checkbox" class="switch" checked={t.priority > 0} onChange={(e) => up({ priority: e.currentTarget.checked ? 1 : 0 })} /></label>
-          {!isNew && !t.done && <div><span>Status</span><Pick plain label="Status" value={t.doing ? 1 : 0} options={[{ value: 0, label: 'To do' }, { value: 1, label: 'Doing' }]} set={(v) => up({ doing: v === 1 })} /></div>}
+          {!isNew && !t.done && <div><span>Status</span><Pick plain label="Status" value={isDoing(t, s.today, soon) ? 1 : 0} options={[{ value: 0, label: 'To do' }, { value: 1, label: 'Doing' }]} set={(v) => up(asDoing(t, v === 1))} /></div>}
         </div>
         <fieldset class="steps"><legend>Checklist</legend>
           {t.steps.map((x, i) => <div class={x.done ? 'done l0' : 'l0'} key={i}>

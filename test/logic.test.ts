@@ -6,7 +6,7 @@ import { addMonths, anchor, nextDate, weekStartOf, zoned } from '../shared/time.
 import { encrypt, generateVapid, isPushService, vapidHeader } from '../worker/src/push.ts';
 import { esc, reminderMail } from '../worker/src/mail.ts';
 import { calendar } from '../worker/src/calendar.ts';
-import { streak, outline } from '../web/src/plan.ts';
+import { streak, asDoing, isDoing, outline } from '../web/src/plan.ts';
 import { DEFAULT_SETTINGS, EMPTY_TASK } from '../shared/types.ts';
 import { network } from '../worker/src/index.ts';
 import { digits } from '../worker/src/crypto.ts';
@@ -152,7 +152,7 @@ test('two devices can edit one map', () => {
 });
 
 test('a map exports as a nested checklist', () => {
-  const n = (text: string, done = false) => ({ x: 0, y: 0, text, color: 1, done, task: '' });
+  const n = (text: string, done = false) => ({ x: 0, y: 0, text, color: 1, done, task: '', doc: '' });
   const map = { id: 'm', title: 'Trip', project: '', created: 1, updated: 1, nodes: { a: n('Trip'), b: n('Flights', true), c: n('Budget'), d: n('Alone') }, links: { x: { a: 'a', b: 'b', text: 'first' }, y: { a: 'a', b: 'c', text: '' }, z: { a: 'b', b: 'c', text: 'biggest\ncost' } } };
   expect(outline(map, {})).toBe('Trip\n\n- [ ] Trip\n  - [x] Flights (first)\n    Also connects to Budget: biggest cost\n  - [ ] Budget\n- [ ] Alone\n');
   // A ring of connections has no start, and must still end.
@@ -162,6 +162,19 @@ test('a map exports as a nested checklist', () => {
 test('map changes are validated', () => {
   const op = (patch: unknown) => readOp({ id: 'op123456', kind: 'map', key: 'map12345', patch });
   expect(op({ title: 'T', nodes: { abcdef: { x: 1, y: -2, text: 'hi' }, abcdeg: null } })).toBeTruthy();
-  for (const bad of [{ nodes: [] }, { nodes: { abcdef: { x: 'a' } } }, { nodes: { abcdef: { x: 1.5 } } }, { nodes: { abcdef: { evil: 1 } } }, { nodes: { abcdef: { text: 'x'.repeat(501) } } }, { nodes: { short: null } }, { links: { abcdef: { a: 'x' } } }, { nodes: JSON.parse('{"__proto__": {"x": 1}}') }, { nodes: { constructor: 5 } },
+  for (const bad of [{ nodes: [] }, { nodes: { abcdef: { x: 'a' } } }, { nodes: { abcdef: { x: 1.5 } } }, { nodes: { abcdef: { evil: 1 } } }, { nodes: { abcdef: { doc: 'http://x.test' } } }, { nodes: { abcdef: { doc: 'file:../x' } } }, { nodes: { abcdef: { text: 'x'.repeat(501) } } }, { nodes: { short: null } }, { links: { abcdef: { a: 'x' } } }, { nodes: JSON.parse('{"__proto__": {"x": 1}}') }, { nodes: { constructor: 5 } },
     { nodes: Object.fromEntries(Array.from({ length: 301 }, (_, i) => [`n${100000 + i}`, null])) }]) expect(op(bad), JSON.stringify(bad).slice(0, 80)).toBeNull();
+});
+
+test('a task moves to Doing when its start time comes', () => {
+  const t = { ...EMPTY_TASK, id: 't', title: 'x', day: '2027-01-05', time: '09:00' }, at = (x: typeof t, now: string, today = '2027-01-05') => isDoing(x, today, now);
+  expect([at(t, '08:59'), at(t, '09:00'), at(t, '23:00'), at(t, '23:00', '2027-01-04'), at(t, '00:01', '2027-01-06')]).toEqual([false, true, true, false, true]);
+  expect(at({ ...t, time: '' }, '12:00')).toBe(false);
+  expect(at({ ...t, done: true }, '12:00')).toBe(false);
+  // Moved back by hand it stays put, until it gets a new time that comes.
+  const back = { ...t, ...asDoing(t, false) };
+  expect(at(back, '12:00')).toBe(false);
+  expect([at({ ...back, time: '14:00' }, '13:00'), at({ ...back, time: '14:00' }, '14:00')]).toEqual([false, true]);
+  // Started early by hand.
+  expect(at({ ...t, ...asDoing(t, true) }, '07:00')).toBe(true);
 });

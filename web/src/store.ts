@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject } from '../../shared/types.ts';
-import type { Habit, HabitPatch, MapPatch, MindMap, Note, NotePatch, Notice, Op, Project, ProjectPatch, Settings, Task, TaskPatch } from '../../shared/types.ts';
+import { DEFAULT_SETTINGS, EMPTY_TASK, mergeHabit, mergeMap, mergeNote, mergeProject, FILE_MAX, FILE_PART } from '../../shared/types.ts';
+import type { FilePatch, Habit, HabitPatch, MapPatch, MindMap, Note, NotePatch, Notice, Op, Project, ProjectPatch, Settings, StoredFile, Task, TaskPatch } from '../../shared/types.ts';
 import { addDays, dayDiff, localDate, nextDate } from '../../shared/time.ts';
 import { API, ApiError, api } from './auth.ts';
 
@@ -8,7 +8,7 @@ import { API, ApiError, api } from './auth.ts';
  * Offline-first. `base` is what the server last confirmed; edits wait as separate ops and are
  * laid over it, so the screen updates instantly and nothing is lost without a connection.
  */
-interface Base { rev: number; tasks: Record<string, Task>; habits: Record<string, Habit>; notes: Record<string, Note>; maps: Record<string, MindMap>; projects: Record<string, Project>; settings: Settings }
+interface Base { rev: number; tasks: Record<string, Task>; habits: Record<string, Habit>; notes: Record<string, Note>; maps: Record<string, MindMap>; projects: Record<string, Project>; files: Record<string, StoredFile>; settings: Settings }
 interface Session { token: string; email: string }
 type Status = 'live' | 'connecting' | 'offline';
 
@@ -26,12 +26,12 @@ const opKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(P + 'o
 export const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export const demo = new URLSearchParams(location.search).has('demo');
-const emptyBase = (): Base => ({ rev: 0, tasks: {}, habits: {}, notes: {}, maps: {}, projects: {}, settings: { ...DEFAULT_SETTINGS, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+const emptyBase = (): Base => ({ rev: 0, tasks: {}, habits: {}, notes: {}, maps: {}, projects: {}, files: {}, settings: { ...DEFAULT_SETTINGS, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
 
 let session = demo ? { token: '', email: 'demo' } : read<Session>('session');
 let base = (demo ? null : read<Base>('base')) ?? emptyBase();
-// A copy saved before maps and projects existed: fetch everything once, in case another device already made some.
-if (!base.maps || !base.projects) base = { ...emptyBase(), ...base, rev: 0 };
+// A copy saved before maps, projects and files existed: fetch everything once, in case another device already made some.
+if (!base.maps || !base.projects || !base.files) base = { ...emptyBase(), ...base, rev: 0 };
 let ops: Op[] = demo ? [] : opKeys().map((k) => read<Op>(k.slice(P.length))!).filter(Boolean);
 /** Changes that didn't fit in storage and live only in memory until they're sent. */
 const unsaved = new Set<string>();
@@ -43,7 +43,7 @@ const listeners = new Set<() => void>();
 const noticeHandlers = new Set<(n: Notice) => void>();
 
 function compute() {
-  const tasks = { ...base.tasks }, habits = { ...base.habits }, notes = { ...base.notes }, maps = { ...base.maps }, projects = { ...base.projects };
+  const tasks = { ...base.tasks }, habits = { ...base.habits }, notes = { ...base.notes }, maps = { ...base.maps }, projects = { ...base.projects }, files = { ...base.files };
   let settings = { ...DEFAULT_SETTINGS, ...base.settings };
   for (const op of ops) {
     if (op.kind === 'settings') settings = { ...settings, ...op.patch };
@@ -59,6 +59,10 @@ function compute() {
       if (op.patch === null) delete maps[op.key];
       else if (maps[op.key] || op.patch.created) maps[op.key] = mergeMap(op.key, maps[op.key], op.patch);
     }
+    else if (op.kind === 'file') {
+      if (op.patch === null) delete files[op.key];
+      else if (files[op.key]) files[op.key] = { ...files[op.key], ...op.patch };
+    }
     else if (op.kind === 'project') {
       if (op.patch === null) delete projects[op.key];
       else if (projects[op.key] || op.patch.created) projects[op.key] = mergeProject(op.key, projects[op.key], op.patch);
@@ -66,7 +70,7 @@ function compute() {
     else if (op.patch === null) delete tasks[op.key];
     else if (tasks[op.key] || op.patch.title) tasks[op.key] = { ...EMPTY_TASK, ...tasks[op.key], ...op.patch, id: op.key };
   }
-  return { session, status, settings, tasks: Object.values(tasks), byId: tasks, habits: Object.values(habits).sort((a, b) => a.created - b.created), notes: Object.values(notes).sort((a, b) => +b.pinned - +a.pinned || b.updated - a.updated), maps: Object.values(maps).sort((a, b) => b.created - a.created), projects: Object.values(projects).sort((a, b) => a.status - b.status || a.created - b.created), projectById: projects, waiting: ops.length, toasts, today: localDate(Date.now(), settings.tz) };
+  return { session, status, settings, tasks: Object.values(tasks), byId: tasks, habits: Object.values(habits).sort((a, b) => a.created - b.created), notes: Object.values(notes).sort((a, b) => +b.pinned - +a.pinned || b.updated - a.updated), maps: Object.values(maps).sort((a, b) => b.created - a.created), projects: Object.values(projects).sort((a, b) => a.status - b.status || a.created - b.created), projectById: projects, files: Object.values(files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })), fileById: files, uploads, waiting: ops.length, toasts, today: localDate(Date.now(), settings.tz) };
 }
 export type View = ReturnType<typeof compute>;
 function emit() { view = compute(); for (const l of listeners) l(); }
@@ -142,7 +146,41 @@ export function addProject(patch: ProjectPatch = {}) { const id = newId(); editP
 /** What was in it stays, just without a project. */
 export function removeProject(p: Project) {
   push({ id: newId(), kind: 'project', key: p.id, patch: null });
-  say(`Deleted “${short(p.title || 'Untitled project')}”. Its tasks and notes are kept.`, 'Undo', () => { const { id, ...rest } = p; editProject(id, rest); });
+  say(`Deleted “${short(p.title || 'Untitled project')}”. What was in it is kept.`, 'Undo', () => { const { id, ...rest } = p; editProject(id, rest); });
+}
+export const editFile = (id: string, patch: FilePatch) => push({ id: newId(), kind: 'file', key: id, patch: { ...patch, updated: Date.now() } });
+export function removeFile(f: StoredFile) { push({ id: newId(), kind: 'file', key: f.id, patch: null }); say(`Deleted “${short(f.name)}”`); }
+/** Files on their way up, and how far along they are. */
+export interface Upload { id: string; name: string; project: string; part: number }
+let uploads: Upload[] = [];
+/** Sends one file. Gives back its id, or '' when it didn't work, which it has then already said. */
+export async function upload(file: File, project: string): Promise<string> {
+  const id = newId(), name = file.name.trim().slice(-200) || 'File', at = (part: number) => { uploads = [...uploads.filter((u) => u.id !== id), { id, name, project, part }]; emit(); };
+  if (!file.size) { say(`“${short(name)}” is empty.`); return ''; }
+  if (file.size > FILE_MAX) { say(`“${short(name)}” is too big. Files can be up to ${FILE_MAX / FILE_PART} MB.`); return ''; }
+  if (demo) { demoFiles.set(id, file); base = { ...base, files: { ...base.files, [id]: { id, name, size: file.size, project, created: Date.now(), updated: Date.now() } } }; emit(); return id; }
+  const me = session;
+  if (!me) return '';
+  let started = false;
+  try {
+    at(0);
+    await api.newFile(me.token, { id, name, size: file.size, project }); started = true;
+    const count = Math.ceil(file.size / FILE_PART);
+    for (let n = 0; n < count; n++) { await api.putPart(me.token, id, n, file.slice(n * FILE_PART, (n + 1) * FILE_PART)); at((n + 1) / count); }
+    queueSync(0);
+    return id;
+  } catch (e) {
+    say(`Couldn't add “${short(name)}”. ${(e as Error).message}`);
+    if (started && session === me) push({ id: newId(), kind: 'file', key: id, patch: null });
+    return '';
+  } finally { uploads = uploads.filter((u) => u.id !== id); emit(); }
+}
+const demoFiles = new Map<string, Blob>();
+export async function download(f: StoredFile): Promise<Blob> {
+  if (demo) return demoFiles.get(f.id) ?? new Blob(['This is a sample file.']);
+  const got: ArrayBuffer[] = [];
+  for (let n = 0; n < Math.ceil(f.size / FILE_PART); n++) got.push(await api.getPart(session!.token, f.id, n));
+  return new Blob(got);
 }
 export const editSettings = (patch: Partial<Settings>) => push({ id: newId(), kind: 'settings', patch });
 export const short = (s: string) => (s.length > 40 ? s.slice(0, 38) + '…' : s);
@@ -197,8 +235,10 @@ async function sync() {
     for (const m of r.maps ?? []) maps[m.id] = m;
     const projects = r.full ? {} : { ...base.projects };
     for (const p of r.projects ?? []) projects[p.id] = p;
-    for (const id of r.gone) { delete projects[id]; delete tasks[id]; delete habits[id]; delete notes[id]; delete maps[id]; }
-    if (!stale) base = { rev: r.rev, tasks, habits, notes, maps, projects, settings: r.settings ?? base.settings };
+    const files = r.full ? {} : { ...base.files };
+    for (const f of r.files ?? []) files[f.id] = f;
+    for (const id of r.gone) { delete files[id]; delete projects[id]; delete tasks[id]; delete habits[id]; delete notes[id]; delete maps[id]; }
+    if (!stale) base = { rev: r.rev, tasks, habits, notes, maps, projects, files, settings: r.settings ?? base.settings };
     if (!stale) write('base', base);
     const sent = new Set(sending.map((o) => o.id));
     for (const k of opKeys()) if (sent.has(k.slice(k.lastIndexOf('.') + 1))) localStorage.removeItem(k);
@@ -277,7 +317,7 @@ export function boot() {
     if (!e.key?.startsWith(P)) return;
     const s = read<Session>('session');
     if (s?.token !== session?.token) { location.reload(); return; }
-    if (e.key === P + 'base') { const b = read<Base>('base'); if (b && b.projects && b.rev > base.rev) base = b; }
+    if (e.key === P + 'base') { const b = read<Base>('base'); if (b && b.files && b.rev > base.rev) base = b; }
     ops = [...opKeys().map((k) => read<Op>(k.slice(P.length))!).filter(Boolean), ...ops.filter((o) => unsaved.has(o.id))];
     emit();
   });
@@ -300,4 +340,4 @@ export function forget() {
   const s = ws; ws = null; clearTimeout(retry); s?.close();
   emit();
 }
-export function loadDemo(tasks: Task[], habits: Habit[], notes: Note[], maps: MindMap[], projects: Project[]) { const e = emptyBase(); base = { ...e, rev: 1, projects: Object.fromEntries(projects.map((p) => [p.id, p])), maps: Object.fromEntries(maps.map((m) => [m.id, m])), habits: Object.fromEntries(habits.map((h) => [h.id, h])), notes: Object.fromEntries(notes.map((n) => [n.id, n])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])) }; emit(); }
+export function loadDemo(tasks: Task[], habits: Habit[], notes: Note[], maps: MindMap[], projects: Project[], files: StoredFile[]) { const e = emptyBase(); base = { ...e, rev: 1, files: Object.fromEntries(files.map((f) => [f.id, f])), projects: Object.fromEntries(projects.map((p) => [p.id, p])), maps: Object.fromEntries(maps.map((m) => [m.id, m])), habits: Object.fromEntries(habits.map((h) => [h.id, h])), notes: Object.fromEntries(notes.map((n) => [n.id, n])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])) }; emit(); }
